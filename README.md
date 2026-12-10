@@ -1,5 +1,14 @@
 # Macchina Zero
 
+Use the Go version in `go.mod` (currently 1.27.5). `make check-go` refuses
+other local compilers. Run `make test` with Redis and Node on PATH. From a
+clean checkout use `make release` to build a Linux amd64 executable and
+the isolated server test binary under `dist/`. The target prints the exact
+commit and application SHA256. Use `make release OUT=/absolute/path` for
+a different destination. Generated binaries and private site configuration
+stay outside version control.
+
+
 A small English-language link and discussion site for Italy’s hacker community.
 Go serves HTML and embeds all assets, templates and Redis scripts in one binary.
 Redis is the only database. Redigo is the only non-standard Go runtime dependency.
