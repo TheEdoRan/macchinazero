@@ -7,7 +7,7 @@
 #avatar-editor button:hover:enabled {background:var(--tint)}
 #avatar-editor button:disabled {opacity:.45;cursor:default}
 #avatar-editor button[aria-pressed=true] {color:var(--ink);background:var(--highlight);box-shadow:inset 0 -3px var(--sun)}
-.paint-tools,.paint-history,.palettes,.art-actions,.examples,.adjustments div {display:flex;align-items:center}
+.paint-tools,.paint-history,.palettes,.art-actions,.examples {display:flex;align-items:center}
 .paint-tools,.palettes {margin-bottom:10px;border-bottom:1px solid var(--line)}
 .paint-tools {justify-content:space-between}
 .paint-tools button {display:flex;align-items:center;gap:4px}
@@ -36,9 +36,9 @@
 #avatar-editor .import {display:block;width:100%;border:1px dashed var(--active);padding:10px}
 .import~small {display:block;margin:6px 0 0}
 .art-actions {gap:12px;justify-content:flex-end;border-top:1px solid var(--line);padding:12px 18px;background:var(--tint)}
-#avatar-editor .art-actions button:first-child {margin-right:auto;padding-left:0}
-#avatar-editor :is([type=submit],[data-use]) {background:var(--active);color:var(--paper);box-shadow:2px 2px var(--ink);padding:10px 14px}
-#avatar-editor :is([type=submit],[data-use]):hover:enabled {background:var(--ink)}
+#avatar-editor :is([data-default],[data-discard]) {margin-right:auto;padding-left:0}
+#avatar-editor [type=submit] {background:var(--active);color:var(--paper);box-shadow:2px 2px var(--ink);padding:10px 14px}
+#avatar-editor [type=submit]:hover:enabled {background:var(--ink)}
 #avatar-editor output:not(:empty) {display:block;padding:0 18px 12px;color:var(--voted)}
 #photo-crop {cursor:grab}
 #photo-crop:active {cursor:grabbing}
@@ -47,8 +47,7 @@
 #avatar-editor input {margin:0;padding:0;accent-color:var(--active)}
 #avatar-editor input[type=checkbox] {width:18px;height:18px}
 #avatar-editor input[type=range] {flex:1}
-.adjustments div {justify-content:space-between}
-#avatar-editor.cropping :is(.paint-tools,.paint-history,#pixel-grid,.art-sources,.art-actions) {display:none}
+#avatar-editor.cropping :is(.paint-tools,.paint-history,#pixel-grid,.art-sources) {display:none}
 #avatar-editor.cropping .preview:first-child {width:80px;height:80px}
 @media (max-width:730px) {
   #avatar-editor {max-width:368px;margin-inline:auto}

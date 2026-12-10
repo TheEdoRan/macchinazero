@@ -50,7 +50,6 @@
         <label>Light<input data-light type="range" min="-40" max="40" value="-4"></label>
         <label>Contrast<input data-contrast type="range" min="50" max="200" value="115"></label>
         <label><input data-dither type="checkbox">Dither</label>
-        <div><button type="button" data-discard>Cancel crop</button><button type="button" data-use>Use crop</button></div>
       </div>
     </div>
   </div>
@@ -58,6 +57,8 @@
   <div class="art-actions">
     <button type="button" data-default>Restore default</button>
     <button type="button" data-cancel>Cancel</button>
+    <button type="button" data-discard hidden>Cancel crop</button>
+    <button type="button" data-use hidden>Edit pixels</button>
     <button type="submit">Save avatar</button>
   </div>
 </form>

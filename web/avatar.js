@@ -65,10 +65,10 @@ function mask(ctx) {
 
 function draw() {
   for (const preview of all('.preview')) paint(preview,pixels);
+  find('[type=submit]').disabled=encode()===original;
   if (photo) return;
   find('[data-undo]').disabled=!undo.length;
   find('[data-redo]').disabled=!redo.length;
-  find('[type=submit]').disabled=encode()===original;
   paint(grid,pixels);
   const ctx=grid.getContext('2d'), n=grid.width, size=n/16;
   ctx.fillStyle='#88879c66';
@@ -181,16 +181,46 @@ function cell(event) {
   return 16*index((event.clientY-rect.top)/rect.height)+index((event.clientX-rect.left)/rect.width);
 }
 
+// A release can be missed when focus moves outside the browser. End the
+// gesture once, even if pointerup, cancellation and capture loss overlap.
+function finishGesture() {
+  if (!stroke && !drag) return;
+  const canvas=stroke ? grid : crop;
+  const id=stroke?.id ?? drag.pointerId;
+  const finished=stroke;
+  stroke=drag=null;
+  if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  if (finished) commit(finished.before);
+}
+
+function endPointer(e) {
+  if (stroke?.id===e.pointerId || drag?.pointerId===e.pointerId) finishGesture();
+}
+
+window.addEventListener('pointerup',endPointer,true);
+window.addEventListener('pointercancel',endPointer,true);
+window.addEventListener('blur',finishGesture);
+document.addEventListener('visibilitychange',()=>{
+  if (document.hidden) finishGesture();
+});
+grid.onlostpointercapture=crop.onlostpointercapture=endPointer;
+// A new press (including a swatch or tool) ends any interrupted gesture.
+form.addEventListener('pointerdown',e=>{
+  if (e.isPrimary && e.button===0) finishGesture();
+},true);
+
 grid.onpointerdown=e=>{
-  if (stroke || e.button!==0) return;
+  if (!e.isPrimary || e.button!==0) return;
+  grid.setPointerCapture(e.pointerId);
   cursor=cell(e);
   stroke={id:e.pointerId,before:encode(),line:tool==='pencil'};
-  grid.setPointerCapture(e.pointerId);
   mark(cursor);
   draw();
 };
 grid.onpointermove=e=>{
-  if (stroke?.id!==e.pointerId || !stroke.line) return;
+  if (stroke?.id!==e.pointerId) return;
+  if (!(e.buttons & 1)) return finishGesture();
+  if (!stroke.line) return;
   const end=cell(e);
   if (cursor===end) return;
   // Interpolate fast drags, which can skip several cells between events.
@@ -199,11 +229,6 @@ grid.onpointermove=e=>{
   for (let i=1;i<=n;i++) mark(Math.round(y+dy*i/n)*16+Math.round(x+dx*i/n));
   cursor=end;
   draw();
-};
-grid.onlostpointercapture=e=>{
-  if (stroke?.id!==e.pointerId) return;
-  commit(stroke.before);
-  stroke=null;
 };
 grid.onfocus=grid.onblur=draw;
 for (const b of all('[data-tool]')) b.onclick=()=>selectTool(b.dataset.tool);
@@ -289,16 +314,16 @@ function queueCrop() {
 }
 
 crop.onpointerdown=e=>{
-  if (drag || e.button!==0) return;
+  if (!e.isPrimary || e.button!==0) return;
   crop.setPointerCapture(e.pointerId);
   drag=e;
 };
 crop.onpointermove=e=>{
   if (drag?.pointerId!==e.pointerId) return;
+  if (!(e.buttons & 1)) return finishGesture();
   pan((e.clientX-drag.clientX)/crop.clientWidth,(e.clientY-drag.clientY)/crop.clientHeight);
   drag=e;
 };
-crop.onlostpointercapture=()=>{drag=null;};
 crop.onkeydown=e=>{
   if (!moves[e.key]) return;
   e.preventDefault();
@@ -310,11 +335,15 @@ for (const control of [zoom,light,contrast,dither]) control.oninput=queueCrop;
 function cropMode(on) {
   form.classList.toggle('cropping',on);
   find('.crop-tools').hidden=find('.adjustments').hidden=!on;
-  find('[type=submit]').disabled=on;
+  find('[data-default]').hidden=find('[data-cancel]').hidden=on;
+  find('[data-use]').hidden=find('[data-discard]').hidden=!on;
   for (const b of all('.inks button')) b.disabled=on;
 }
 
-find('.import').onclick=()=>file.click();
+find('.import').onclick=()=>{
+  finishGesture();
+  file.click();
+};
 file.onchange=async ()=>{
   const selected=file.files[0], ticket=++load;
   file.value='';
@@ -340,6 +369,7 @@ file.onchange=async ()=>{
 };
 
 function finishCrop(accept) {
+  finishGesture();
   const before=photo.before;
   if (pendingFrame) {
     cancelAnimationFrame(pendingFrame);
@@ -358,6 +388,7 @@ find('[data-use]').onclick=()=>finishCrop(true);
 find('[data-discard]').onclick=()=>finishCrop(false);
 
 function toggle(open) {
+  if (!open) finishGesture();
   form.hidden=!open;
   trigger.setAttribute('aria-expanded',open);
   trigger.textContent=open?'Hide editor':'Edit avatar';
@@ -375,7 +406,10 @@ find('[data-cancel]').onclick=()=>{
 // Keep the draft in place on a conflict, network error or rate limit.
 form.onsubmit=async e=>{
   e.preventDefault();
-  if (photo || stroke || original===encode() || form.inert) return;
+  if (form.inert) return;
+  finishGesture();
+  if (photo) finishCrop(true);
+  if (original===encode()) return;
   form.elements.art.value=encode();
   form.inert=true;
   trigger.disabled=true;
