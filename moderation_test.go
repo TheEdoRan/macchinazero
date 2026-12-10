@@ -18,7 +18,7 @@ func TestReportsAndRemoval(t *testing.T) {
 		founder(t, s, name)
 	}
 	for i := 1; i <= 6; i++ {
-		_, err := s.run(accounts, "register", now, "user"+num(int64(i)), digest(token()), token(), "network", "network")
+		_, err := s.run(accounts, "register", now, "user"+num(int64(i)), digest(token()), token(), num(int64(i)), num(int64(i)), 96)
 		must(t, err)
 	}
 	a, err := newApp(s, "https://example.test")
@@ -69,7 +69,7 @@ func TestReportsAndRemoval(t *testing.T) {
 	if got.Status != "live" || !got.Reported || got.Reports != 3 || got.Score != 0 {
 		t.Fatal("reporting changed visibility or counted a duplicate")
 	}
-	balance(t, s, "user1", 42)
+	balance(t, s, "user1", 41)
 	_, err = s.run(moderate, "keep", now, "editor", parent.ID)
 	must(t, err)
 	report("user1", "user4", "user5")
@@ -222,7 +222,7 @@ func TestComposerAndModeratorControls(t *testing.T) {
 	endWelcomeGifts(t, s)
 	now := time.Now().Unix()
 	founder(t, s, "editor")
-	_, err := s.run(accounts, "register", now, "newcomer", digest(token()), token(), "network", "network")
+	_, err := s.run(accounts, "register", now, "newcomer", digest(token()), token(), "network", "network", 96)
 	must(t, err)
 	root := &item{content: content{Title: "Open thread"}}
 	_, err = s.insert(root, "editor", "", "", now)
@@ -263,7 +263,7 @@ func TestComposerAndModeratorControls(t *testing.T) {
 	// outside that node and include it in the accessible reply price.
 	if !strings.Contains(page, `data-balance>`+num(q.User.Balance)+`</span> <img class="coin"`) ||
 		!strings.Contains(page, `Reply for 1 <img class="coin"`) ||
-		strings.Count(page, `Post comment for 1 <img class="coin"`) != 2 || strings.Count(page, `alt="streetcred"`) != 4 {
+		strings.Count(page, `Post comment for 1 <img class="coin"`) != 2 || !strings.Contains(page, `Send report for 1 <img class="coin"`) {
 		t.Fatal("balance or reply price missing its streetcred icon")
 	}
 	for _, text := range []string{"Hello", "mod-link", `class="reaction-picker"`, `value="love"`, `value="fun"`, `value="insightful"`, `value="wtf"`} {
@@ -300,6 +300,11 @@ func TestReportConfirmation(t *testing.T) {
 		t.Fatal("missing non-JavaScript confirmation")
 	}
 	f.Set("confirm", "report")
+	f.Set("reason", "spam")
+	f.Set("version", "0")
+	must(t, q.vote(f)) // An old, unpriced form must show the new confirmation.
+	balance(t, s, "bob", 4096)
+	f.Set("cost", "1")
 	f.Set("reason", "invented")
 	refused(t, q.vote(f))
 	f.Set("reason", "spam")
@@ -313,9 +318,24 @@ func TestReportConfirmation(t *testing.T) {
 		t.Fatal("report recorded without valid confirmation")
 	}
 	f.Set("version", "1")
+	balance(t, s, "bob", 4096)
+	_, err = s.do("HSET", s.prefix+"u:bob", "balance", 0)
+	must(t, err)
+	refused(t, q.vote(f))
+	balance(t, s, "bob", 0)
+	_, err = s.do("HSET", s.prefix+"u:bob", "balance", 4096)
+	must(t, err)
+	daily := s.prefix + "report-limit:bob:" + num(now/86400)
+	_, err = s.do("SET", daily, 10)
+	must(t, err)
+	refused(t, q.vote(f))
+	balance(t, s, "bob", 4096)
+	_, err = s.do("DEL", daily)
+	must(t, err)
 	must(t, q.vote(f))
 	f.Set("reason", "other")
 	must(t, q.vote(f))
+	balance(t, s, "bob", 4095)
 	q.w = httptest.NewRecorder()
 	q.r = httptest.NewRequest("GET", "/review", nil)
 	must(t, q.read("/review"))

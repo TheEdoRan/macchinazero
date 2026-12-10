@@ -12,8 +12,11 @@ end
 if op ~= 'login' or call('HGET',p..'u:'..name,'key') ~= key then
     return '!Your access key changed. Log in again.'
 end
+-- Allocate the sequence before writing any session. Redis script
+-- errors do not roll back commands that have already succeeded.
+local sequence = call('INCR',p..'session-seq')
+call('ZADD',sessions,sequence,id)
 call('SET',prefix..id,name..':'..generation,'EX',ttl)
-call('ZADD',sessions,call('INCR',p..'session-seq'),id)
 call('EXPIRE',sessions,ttl)
 if call('ZCARD',sessions) > 8 then
     for _,old in ipairs(call('ZRANGE',sessions,0,-9)) do

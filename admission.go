@@ -1,35 +1,40 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
 	"log"
 	"net"
 	"net/http"
 	"sync"
+	"time"
 )
 
-// Fixed tables trade occasional shared limits for bounded memory under
-// address churn. No client-supplied identifier can allocate a new bucket.
+// Keep exact identities for one minute. After the cap, new sources
+// share an anonymous fallback. Never attribute its traffic to a caller.
+const admissionCap = 16384
+
 type admission struct {
 	sync.Mutex
-	sources [16384]bucket
-	readers [16384]counter
-}
-
-type counter struct {
-	minute int64
-	n      int
+	minute   int64
+	sources  map[string]*bucket
+	overflow bucket
+	readers  map[string]int
 }
 
 type bucket struct {
-	minute                                          int64
 	requests, posts, signups, logins, votes, pulses int
 }
 
-func slot(id string) int {
-	sum := sha256.Sum256([]byte(id))
-	return int(binary.BigEndian.Uint16(sum[:])) % 16384
+func (l *admission) reset(minute int64) {
+	if l.sources == nil {
+		l.sources = make(map[string]*bucket)
+		l.readers = make(map[string]int)
+	}
+	if minute > l.minute {
+		l.minute = minute
+		clear(l.sources)
+		clear(l.readers)
+		l.overflow = bucket{}
+	}
 }
 
 // A daily pseudonym lets an operator temporarily block a source from a
@@ -37,7 +42,7 @@ func slot(id string) int {
 func (a *app) sourceID(ip net.IP, now int64) string {
 	address := ip.To4()
 	if address == nil {
-		address = ip[:8] // Group IPv6 addresses by /64.
+		address = ip[:6] // One budget for all subnets in a /48.
 	}
 	return a.sign("abuse-source", num(now/86400), string(address))[:20]
 }
@@ -49,15 +54,21 @@ func background(r *http.Request) bool {
 // Background traffic from a shared address must not use the foreground
 // budget. Check both before loading a session or reaching Redis.
 func (a *app) allow(source string, r *http.Request, now int64) bool {
-	i := slot(source)
-	a.limit.Lock()
-	b := &a.limit.sources[i]
-	if b.minute != now/60 {
-		*b = bucket{minute: now / 60}
+	l := &a.limit
+	l.Lock()
+	l.reset(now / 60)
+	b := l.sources[source]
+	if b == nil {
+		if len(l.sources) < admissionCap {
+			b = &bucket{}
+			l.sources[source] = b
+		} else {
+			b = &l.overflow
+		}
 	}
 	allowed, alert := b.count(r)
-	a.limit.Unlock()
-	if alert != "" {
+	l.Unlock()
+	if alert != "" && b != &l.overflow {
 		log.Printf("abuse threshold=%s source=%s", alert, source)
 	}
 	return allowed
@@ -104,13 +115,38 @@ func threshold(n, limit int, reason string) (bool, string) {
 
 // Count only authenticated, CSRF-checked signals against a reader.
 func (a *app) allowReader(name string, now int64) bool {
-	i := slot(a.sign("reader", name, ""))
-	a.limit.Lock()
-	defer a.limit.Unlock()
-	c := &a.limit.readers[i]
-	if c.minute != now/60 {
-		*c = counter{minute: now / 60}
+	l := &a.limit
+	l.Lock()
+	defer l.Unlock()
+	l.reset(now / 60)
+	if len(l.readers) >= admissionCap && l.readers[name] == 0 {
+		return false
 	}
-	c.n++
-	return c.n <= 60
+	l.readers[name]++
+	return l.readers[name] <= 60
+}
+
+// Allow short bursts to drain without tying up slots reserved for the
+// rest of the site. Bound both the number of waiters and their lifetime.
+func (a *app) acquireThread(r *http.Request) bool {
+	select {
+	case a.threads <- struct{}{}:
+		return true
+	default:
+	}
+	select {
+	case a.waiters <- struct{}{}:
+		defer func() { <-a.waiters }()
+	default:
+		return false
+	}
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case a.threads <- struct{}{}:
+		return true
+	case <-timer.C:
+	case <-r.Context().Done():
+	}
+	return false
 }

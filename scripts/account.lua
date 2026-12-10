@@ -10,17 +10,20 @@ if op == 'register' or op == 'founder' then
         -- is a keyed, hourly digest, never an address or an account attribute.
         local hour = math.floor(now/3600)
         local net = p..'joins:'..hour..':'..ARGV[7]
-        local all = p..'joins:'..hour
-        if tonumber(call('GET',net) or 0) >= 8 then
+        local count = tonumber(call('GET',net) or 0)
+        if count >= 8 then
             return '!This network reached its signup limit. Try again next hour.'
+        end
+        -- Reprice at commit, including already solved or pre-fetched tickets.
+        local minimum = count >= 3 and 192 or 96
+        if (tonumber(ARGV[9]) or 0) < minimum then
+            return '!This network is busy. Restart signup for a harder puzzle and a new key.'
         end
         -- Both the proof and the subsequent save-key confirmation can
         -- live for 15 minutes. Cover even the last second of both windows.
         if not call('SET',p..'signup:'..ARGV[6],1,'NX','EX',1801) then return '!This proof was already used.' end
         call('INCR',net)
         call('EXPIRE',net,3600)
-        call('INCR',all)
-        call('EXPIRE',all,3600)
         -- Claim a welcome gift only after all signup checks pass. Redis
         -- serializes the last place with competing registrations.
         local gifts = p..'welcome:count'

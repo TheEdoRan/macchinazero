@@ -14,10 +14,10 @@ if (theme) {
     try { localStorage.setItem('theme', document.documentElement.dataset.theme); } catch {}
   };
 }
-const signup = $('#confirm-signup');
-if (signup) {
-  const saved = signup.elements.saved;
-  const update = () => { $('button',signup).disabled = !saved.checked; };
+const keyForm = $('#confirm-key');
+if (keyForm) {
+  const saved = keyForm.elements.saved;
+  const update = () => { $('button',keyForm).disabled = !saved.checked; };
   saved.addEventListener('change',update);
   update();
 }
@@ -223,10 +223,12 @@ document.addEventListener('submit',async e => {
       reason.onchange = () => { send.disabled = !reason.value; };
       if (!await confirmAction(dialog,'report')) return;
       body.set('confirm','report');
+      body.set('cost',dialog.querySelector('[name=cost]').value);
       body.set('reason',reason.value);
       body.set('version',button.dataset.version);
     }
     const res = await fetch('/vote',{method:'POST',body,headers:{'X-Fragment':'vote'}});
+    if (res.status === 204) return toast('There is no vote to undo.');
     const doc = new DOMParser().parseFromString(await res.text(),'text/html');
     if (!res.ok) return toast($('.notice',doc)?.textContent || 'Please try again.');
     const data = $('[data-result]',doc);

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -108,17 +109,9 @@ func (a *app) pollTelegram(ctx context.Context) {
 		if err == nil {
 			var updates []telegramUpdate
 			err = a.bot.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": 25, "limit": 20, "allowed_updates": []string{"message"}}, &updates)
-			if err != nil {
-				updates = nil
-			}
-			for _, update := range updates {
-				if ctx.Err() != nil {
-					return
-				}
-				offset = update.ID + 1
-				if e := a.handleTelegram(ctx, update); e != nil {
-					log.Print("Telegram message could not be processed")
-				}
+			if err == nil && len(updates) > 0 {
+				a.telegramBatch(ctx, updates)
+				offset = updates[len(updates)-1].ID + 1
 			}
 		}
 		if err != nil && ctx.Err() == nil {
@@ -132,17 +125,47 @@ func (a *app) pollTelegram(ctx context.Context) {
 	}
 }
 
-func (a *app) handleTelegram(ctx context.Context, update telegramUpdate) error {
+// Validate in update order. Only accepted requests take a delivery slot.
+// Finish the bounded batch before advancing the poll offset.
+func (a *app) telegramBatch(ctx context.Context, updates []telegramUpdate) {
+	var sends sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for _, update := range updates {
+		if ctx.Err() != nil {
+			break
+		}
+		text, err := a.telegramReply(update)
+		if err != nil {
+			log.Print("Telegram message could not be processed")
+		}
+		if text == "" {
+			continue
+		}
+		slots <- struct{}{}
+		sends.Go(func() {
+			defer func() { <-slots }()
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			params := map[string]any{"chat_id": update.Message.Chat.ID, "text": text, "protect_content": true}
+			if err := a.bot.call(ctx, "sendMessage", params, nil); err != nil {
+				log.Print("Telegram message could not be delivered")
+			}
+		})
+	}
+	sends.Wait()
+}
+
+func (a *app) telegramReply(update telegramUpdate) (string, error) {
 	msg := update.Message
 	age := time.Now().Unix() - msg.Date
 	if msg.Chat.Type != "private" || msg.From.Bot || msg.From.ID <= 0 || msg.From.ID != msg.Chat.ID || age > 300 || age < -30 {
-		return nil
+		return "", nil
 	}
 	op, secret := "recover", ""
 	if match := invitation.FindStringSubmatch(msg.Text); match != nil {
 		op, secret = "pair", digest(match[1])
 	} else if msg.Text != "/recover" && msg.Text != "/start recover" {
-		return nil
+		return "", nil
 	}
 	// A reset is public, so use a copyable 132-bit secret. There is no
 	// username-wide attempt counter an attacker could exhaust. Pairing
@@ -153,29 +176,26 @@ func (a *app) handleTelegram(ctx context.Context, update telegramUpdate) error {
 	} else {
 		n, err := rand.Int(rand.Reader, big.NewInt(100000000))
 		if err != nil {
-			return err
+			return "", err
 		}
 		code = fmt.Sprintf("%08d", n.Int64())
 	}
 	chat := a.sign("telegram-chat", "", num(msg.Chat.ID))
 	result, err := a.run(recovery, op, chat, a.sign("telegram-code", op, code), secret)
 	if err != nil {
-		return err
+		return "", err
 	}
-	var text string
-	switch result {
-	case "wait":
-		return nil
-	case "invalid":
-		text = "No matching request. Start from Macchina Zero’s Account page to link Telegram."
-	default:
-		purpose := "replace your access key"
-		if op == "pair" {
-			purpose = "link this chat to your account"
-		}
-		text = "Use " + code + " to " + purpose + " at " + a.origin + ". Expires in five minutes. Never share this code. This bot will never ask for your access key."
+	// Never spend an outbound API request on an unknown chat, an
+	// invalid invitation or a duplicate during the recovery cooldown.
+	if result != "sent" {
+		return "", nil
 	}
-	return a.bot.call(ctx, "sendMessage", map[string]any{"chat_id": msg.Chat.ID, "text": text, "protect_content": true}, nil)
+	purpose := "replace your access key"
+	if op == "pair" {
+		purpose = "link this chat to your account"
+	}
+	text := "Use " + code + " to " + purpose + " at " + a.origin + ". Expires in five minutes. Never share this code. This bot will never ask for your access key."
+	return text, nil
 }
 
 func (q *request) telegramAction(path string, f url.Values) error {
@@ -198,14 +218,12 @@ func (q *request) telegramAction(path string, f url.Values) error {
 		if !username.MatchString(user) || len(code) != 22 {
 			return bad("Invalid username or code.")
 		}
-		key := "mz_" + token()
-		if _, err := q.run(recovery, "reset", user, q.sign("telegram-code", "recover", code), digest(key)); err != nil {
+		proof := q.sign("telegram-code", "recover", code)
+		if _, err := q.run(recovery, "verify", user, proof); err != nil {
 			return err
 		}
-		if err := q.login(user, key); err != nil {
-			return err
-		}
-		return q.render(200, &page{request: q, View: "key", Title: "Save your new access key", Secret: key})
+		key := "mz_" + q.sign("recover-key", q.CSRF, user+"."+proof)
+		return q.offerKey("recover", user, key, proof)
 	}
 	if name == "" {
 		return missing()

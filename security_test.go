@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"log"
 	"net"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +18,7 @@ import (
 func TestSignupPressure(t *testing.T) {
 	s := testStore(t)
 	now := time.Now().Unix()
-	for count, want := range map[int]int{0: 96, 63: 96, 64: 192, 255: 192, 256: 384} {
+	for count, want := range map[int]int{0: 96, 2: 96, 3: 192, 7: 192} {
 		if roundsFor("join", count) != want || roundsFor("visit", count) != 6 {
 			t.Fatalf("wrong difficulty after %d registrations", count)
 		}
@@ -26,9 +29,35 @@ func TestSignupPressure(t *testing.T) {
 	must(t, err)
 	w := httptest.NewRecorder()
 	a.ServeHTTP(w, httptest.NewRequest("GET", a.origin+"/join", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "data-rounds=\"384\"") {
-		t.Fatal("heavy signup traffic should raise the puzzle cost and keep signup open")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "data-rounds=\"96\"") {
+		t.Fatal("traffic on other networks changed the signup cost")
 	}
+	req := httptest.NewRequest("GET", a.origin+"/join", nil)
+	req.RemoteAddr = "192.0.2.1:1010"
+	q := &request{app: a, ip: net.ParseIP("192.0.2.1"), Now: now, CSRF: token(), r: req}
+	for i := range 3 {
+		_, err = s.run(accounts, "register", now, "busy"+num(int64(i)), digest(token()), token(), q.signupNetwork(), "busy", 96)
+		must(t, err)
+	}
+	end := httptest.NewRecorder()
+	q.w = end
+	must(t, q.read("/join"))
+	if !strings.Contains(end.Body.String(), "data-rounds=\"192\"") {
+		t.Fatal("busy network did not receive the higher cost")
+	}
+	// A solved base puzzle, even one already on the save-key screen,
+	// must be checked against the current price in the commit script.
+	q.w = httptest.NewRecorder()
+	must(t, q.offerKey("join", "late", "mz_"+token(), digest(token())+":96"))
+	_, cheap := offeredKey(t, q)
+	refused(t, q.post("/join/confirm", cheap))
+	_, err = s.lookup("late")
+	refused(t, err)
+	must(t, q.offerKey("join", "late", "mz_"+token(), digest(token())+":192"))
+	_, costly := offeredKey(t, q)
+	must(t, q.post("/join/confirm", costly))
+	_, err = s.do("SET", s.prefix+"welcome:count", 0)
+	must(t, err)
 	ch := s.puzzle("join", "guest", now, 384)
 	_, err = s.verify("96"+ch.Ticket[3:], "", "join", "guest", now)
 	if err == nil || !strings.Contains(err.Error(), "expired") {
@@ -36,7 +65,7 @@ func TestSignupPressure(t *testing.T) {
 	}
 	for i, delta := range []int64{0, 0, 1, 3600, 86399, 86400} {
 		name := "member" + num(int64(i))
-		_, err = s.run(accounts, "register", now+delta, name, digest(token()), token(), num(delta/3600), "shared")
+		_, err = s.run(accounts, "register", now+delta, name, digest(token()), token(), num(delta/3600), "shared", 96)
 		must(t, err)
 		want := int64(42)
 		if i == 3 || i == 4 {
@@ -277,7 +306,148 @@ func TestBusyDiscussion(t *testing.T) {
 			t.Fatal("writers did not start")
 		}
 	}
-	if get("/item/1").Code != 503 || get("/login").Code != 200 {
-		t.Fatal("thread saturation leaked to the rest of the site")
+	start = time.Now()
+	busy := get("/item/1")
+	if busy.Code != 503 || busy.Header().Get("Retry-After") == "" || time.Since(start) < 200*time.Millisecond || get("/login").Code != 200 {
+		t.Fatal("discussion saturation should wait briefly and leave login available")
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if a.acquireThread(httptest.NewRequestWithContext(ctx, "GET", "/item/1", nil)) || len(a.waiters) != 0 {
+		t.Fatal("cancelled waiter leaked a slot")
+	}
+	done := make(chan int, 1)
+	go func() { done <- get("/item/1").Code }()
+	for len(a.waiters) == 0 {
+		select {
+		case <-time.After(time.Millisecond):
+		case <-done:
+			t.Fatal("request did not wait")
+		}
+	}
+	resume <- struct{}{}
+	if <-done != 200 || len(a.waiters) != 0 {
+		t.Fatal("queued discussion failed to resume")
+	}
+}
+
+func TestSourceIsolation(t *testing.T) {
+	a, err := newApp(testStore(t), "https://example.test")
+	must(t, err)
+	now := time.Now().Unix()
+	addr := func(ip string) *request { return &request{app: a, ip: net.ParseIP(ip), Now: now} }
+	first := addr("2001:db8:101::1")
+	for _, tc := range []struct {
+		ip   string
+		same bool
+	}{{"2001:db8:101:ffff::1", true}, {"2001:db8:102::1", false}} {
+		other := addr(tc.ip)
+		if (first.signupNetwork() == other.signupNetwork()) != tc.same ||
+			(a.sourceID(first.ip, now) == a.sourceID(other.ip, now)) != tc.same {
+			t.Fatal("incorrect IPv6 /48 grouping")
+		}
+	}
+
+	var out bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&out)
+	r := httptest.NewRequest("POST", "/join", nil)
+	for i := range admissionCap {
+		if !a.allow(num(int64(i)), r, now) {
+			t.Fatal("unrelated sources shared a bucket")
+		}
+	}
+	for i := range 5 {
+		if a.allow("extra"+num(int64(i)), r, now) != (i < 4) {
+			t.Fatal("unbounded overflow budget")
+		}
+	}
+	if out.Len() != 0 || len(a.limit.sources) != admissionCap {
+		t.Fatal("shared counter identified a bystander or grew beyond the limit")
+	}
+	for range 5 {
+		a.allow("fresh", r, now+60)
+	}
+	if !strings.Contains(out.String(), "threshold=signups source=fresh") {
+		t.Fatal("missing single-source threshold warning")
+	}
+}
+
+func TestEditBudget(t *testing.T) {
+	s := testStore(t)
+	now := time.Now().Unix()
+	founder(t, s, "writer")
+	q := authorRequest(t, s, "writer", now)
+	_, err := s.insert(&item{content: content{Title: "Original"}}, "writer", "", "", now)
+	must(t, err)
+	_, err = s.do("SET", s.prefix+"revision", 123)
+	must(t, err)
+	form := url.Values{"id": {"1"}, "version": {"0"}, "title": {"Original"}}
+	must(t, q.post("/edit", form))
+	for i := range 20 {
+		form.Set("title", "Revision "+num(int64(i)))
+		form.Set("version", num(int64(i)))
+		if i > 0 && i%5 == 0 {
+			refused(t, q.post("/edit", form))
+			q.Now += 600
+		}
+		must(t, q.post("/edit", form))
+		form.Set("version", num(int64(i+1)))
+		must(t, q.post("/edit", form))
+	}
+	q.Now += 600
+	form.Set("title", "Over budget")
+	refused(t, q.post("/edit", form))
+	rev, err := redis.Int(s.do("GET", s.prefix+"revision"))
+	must(t, err)
+	if rev != 143 {
+		t.Fatal("unchanged or rejected edits invalidated the cache", rev)
+	}
+	form.Set("confirm", "yes")
+	must(t, q.post("/delete", form))
+}
+
+func TestProposalBudget(t *testing.T) {
+	s := testStore(t)
+	now := time.Now().Unix()
+	founder(t, s, "writer")
+	founder(t, s, "other")
+	propose := func(name, sub string) error {
+		_, err := s.run(communities, "propose", now, name, sub, 2)
+		return err
+	}
+	for _, sub := range []string{"aa", "bb", "cc"} {
+		must(t, propose("writer", sub))
+	}
+	refused(t, propose("writer", "dd"))
+	must(t, propose("other", "dd"))
+	for _, sub := range []string{"aa", "bb", "cc"} {
+		_, err := s.run(communities, "withdraw", now, "writer", sub)
+		must(t, err)
+	}
+	balance(t, s, "writer", 4096)
+	must(t, propose("writer", "ee"))
+	must(t, propose("writer", "ff"))
+	refused(t, propose("writer", "gg"))
+	balance(t, s, "writer", 4080)
+	now += 86400
+	must(t, propose("writer", "gg"))
+}
+
+func TestMissingVoteUndo(t *testing.T) {
+	s := testStore(t)
+	founder(t, s, "reader")
+	q := authorRequest(t, s, "reader", time.Now().Unix())
+	form := url.Values{"id": {"12345"}, "action": {"undo"}}
+	must(t, q.vote(form))
+	if q.w.(*httptest.ResponseRecorder).Code != 303 {
+		t.Fatal("stale Undo failed to redirect")
+	}
+	q.w = httptest.NewRecorder()
+	q.r.Header.Set("X-Fragment", "vote")
+	must(t, q.vote(form))
+	if q.w.(*httptest.ResponseRecorder).Code != 204 {
+		t.Fatal("stale inline Undo returned an error")
+	}
+	balance(t, s, "reader", 4096)
 }

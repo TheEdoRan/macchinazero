@@ -80,12 +80,15 @@ type request struct {
 	source   string
 }
 
-// Keep registration limits coarser than ordinary traffic limits. A bot
-// should not gain a separate signup budget per IPv6 subnet in a delegation.
+func (q *request) signupNetwork() string {
+	return q.sign("signup-network", num(q.Now/3600), q.networkPrefix())
+}
+
+// Count registrations per IPv4 /24 or IPv6 /48, across workers.
 func (q *request) networkPrefix() string {
 	network := q.ip.To4()
 	if network == nil {
-		network = q.ip[:7]
+		network = q.ip[:6]
 	} else {
 		network = network[:3]
 	}
@@ -186,14 +189,12 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Include writes to slow readers in this bound. A discussion flood
 	// cannot occupy the entire pool, even on a cold or personalized page.
 	if r.Method != "POST" && strings.HasPrefix(r.URL.Path, "/item/") {
-		select {
-		case a.threads <- struct{}{}:
-			defer func() { <-a.threads }()
-		default:
+		if !a.acquireThread(r) {
 			h.Set("Retry-After", "1")
 			http.Error(w, "Discussions are busy. Please retry.", 503)
 			return
 		}
+		defer func() { <-a.threads }()
 	}
 	select {
 	case a.slots <- struct{}{}:
@@ -224,6 +225,11 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Do not log request URLs, bodies, credentials or anonymous content.
 			log.Printf("request failed (%T)", err)
 			p = &problem{503, "Temporarily unavailable. Please try again."}
+			// A lost Redis reply can leave the outcome unknown even
+			// though the member already has the replacement key.
+			if r.Method == "POST" && (r.URL.Path == "/rotate/confirm" || r.URL.Path == "/recover/confirm") {
+				p.message = "We couldn’t verify the key change. Keep both keys. When the site is available, try logging in with the new key first."
+			}
 		}
 		q.cacheKey = ""
 		q.Work = nil

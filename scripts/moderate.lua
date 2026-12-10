@@ -26,7 +26,11 @@ if op == 'report' then
         return '!This comment changed. Reload and read the new version before reporting.'
     end
     local daily = p..'report-limit:'..user..':'..math.floor(now/86400)
-    if tonumber(call('GET',daily) or 0) >= 30 then return '!Daily report limit reached.' end
+    if tonumber(call('GET',daily) or 0) >= 10 then return '!Daily report limit reached.' end
+    if tonumber(call('HGET',account,'balance')) < 1 then return '!Reporting costs 1 streetcred.' end
+    -- Charge only the first accepted report of this version. Never affect
+    -- the author's balance or the public score.
+    call('HINCRBY',account,'balance',-1)
     call('INCR',daily)
     call('EXPIRE',daily,86400)
     call('SADD',reports,user)
@@ -54,6 +58,19 @@ if op == 'edit' or deleting then
     end
     if (field('version') or '0') ~= ARGV[7] then return '!This item changed. Reload before continuing.' end
     if op == 'edit' then
+        if field('replacement') == ARGV[8] then return 'unchanged' end
+        -- A real edit invalidates guest pages immediately. Bound this work
+        -- per author across all posts, without ever limiting deletion.
+        local edits = p..'edits:'..user
+        if #call('ZRANGEBYSCORE',edits,'('..(now-600),'+inf') >= 5 then
+            return '!You can make five edits in ten minutes. Please wait.'
+        end
+        if #call('ZRANGEBYSCORE',edits,'('..(now-86400),'+inf') >= 20 then
+            return '!You can make 20 edits in 24 hours.'
+        end
+        call('ZADD',edits,now,id..':'..ARGV[7])
+        call('ZREMRANGEBYRANK',edits,0,-21)
+        call('EXPIRE',edits,86400)
         if root == id then
             unindex()
             for word in string.gmatch(ARGV[9],'%S+') do

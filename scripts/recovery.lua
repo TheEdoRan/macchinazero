@@ -49,7 +49,7 @@ end
 -- Pairing has a short numeric code and a session-bound attempt budget.
 -- Reset codes are long random secrets. Only success or expiry spends one.
 local pair = op == 'confirm'
-if not pair and op ~= 'reset' then return invalid end
+if not pair and op ~= 'reset' and op ~= 'verify' then return invalid end
 local challenge = p..(pair and 'tg:pair:' or 'tg:recover:')..who
 local expected = call('HGET',challenge,'code')
 if not expected then return invalid end
@@ -67,6 +67,8 @@ if pair then
     call('HSET',user,'telegram',chat)
 else
     if call('HGET',user,'telegram') ~= chat or call('GET',owner(chat)) ~= who then return invalid end
+    -- Preview does not consume the code or extend its original lifetime.
+    if op == 'verify' then return 'ok' end
     call('HSET',user,'key',value)
 end
 call('DEL',challenge)

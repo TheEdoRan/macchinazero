@@ -83,10 +83,19 @@ if started and started <= cutoff then
     finish(sub,true)
     started = nil
 end
-local required
+local required, daily
 if op == 'propose' then
     if started then return '!This community has already been proposed.' end
     if call('ZCARD',pending) >= 100 then return '!The proposals list is full.' end
+    -- The list has at most 100 entries. Read the actual creators so old
+    -- proposals count too, with no second index to reconcile after refunds.
+    local active = 0
+    for _,other in ipairs(call('ZRANGEBYSCORE',pending,'('..cutoff,'+inf')) do
+        if call('LRANGE',p..'founders:'..other,0,0)[1] == name then active = active+1 end
+    end
+    if active >= 3 then return '!You already have three open proposals.' end
+    daily = p..'proposal-limit:'..name..':'..math.floor(now/86400)
+    if tonumber(call('GET',daily) or 0) >= 5 then return '!Daily proposal limit reached.' end
     required = tonumber(ARGV[6])
 elseif op == 'back' or op == 'withdraw' then
     if not started then return '!This proposal has closed.' end
@@ -124,6 +133,8 @@ call('HINCRBY',account,'balance',-price)
 call('HINCRBY',account,'held',price)
 local count = call('RPUSH',founders,name)
 if op == 'propose' then
+    call('INCR',daily)
+    call('EXPIRE',daily,86400)
     call('HSET',quorum,sub,required)
     call('ZADD',pending,now,sub)
     newVersion(sub)

@@ -47,7 +47,7 @@ func TestTelegramRecovery(t *testing.T) {
 	deliver := func(text string) {
 		t.Helper()
 		update.Message.Text = text
-		must(t, a.handleTelegram(context.Background(), update))
+		a.telegramBatch(context.Background(), []telegramUpdate{update})
 	}
 	getCode := func() string {
 		t.Helper()
@@ -102,7 +102,8 @@ func TestTelegramRecovery(t *testing.T) {
 		t.Fatal("raw chat ID persisted")
 	}
 
-	guest := &request{app: a, w: httptest.NewRecorder(), Now: now}
+	guest := &request{app: a, w: httptest.NewRecorder(), Now: now, CSRF: token(),
+		r: httptest.NewRequest("POST", "/recover", nil)}
 	reset := func(code string) error {
 		return guest.telegramAction("/recover", url.Values{"name": {"alice"}, "code": {code}})
 	}
@@ -124,8 +125,12 @@ func TestTelegramRecovery(t *testing.T) {
 		refused(t, reset(token()[:22]))
 	}
 	must(t, reset(code))
-	guest.User = nil
-	refused(t, reset(code))
+	_, stale := offeredKey(t, guest)
+	old, err := db.session(sid)
+	must(t, err)
+	if old == nil || !old.accepts(key) {
+		t.Fatal("preview invalidated the old key")
+	}
 	clearCooldown := func() {
 		_, err := db.do("DEL", db.prefix+"tg:cool:"+record)
 		must(t, err)
@@ -134,13 +139,15 @@ func TestTelegramRecovery(t *testing.T) {
 	deliver("/start recover")
 	guest.w = httptest.NewRecorder()
 	code = getCode()
+	refused(t, guest.post("/recover/confirm", stale))
 	must(t, reset(code))
-	old, err := db.session(sid)
+	newKey, saved := offeredKey(t, guest)
+	must(t, guest.post("/recover/confirm", saved))
+	old, err = db.session(sid)
 	must(t, err)
 	if old != nil || guest.User.accepts(key) {
 		t.Fatal("old session or key survived recovery")
 	}
-	newKey := regexp.MustCompile(`mz_[A-Za-z0-9_-]{43}`).FindString(guest.w.(*httptest.ResponseRecorder).Body.String())
 	if newKey == "" || !guest.User.accepts(newKey) {
 		t.Fatal("replacement key was not displayed")
 	}
@@ -154,7 +161,54 @@ func TestTelegramRecovery(t *testing.T) {
 	must(t, q.telegramAction("/telegram/unlink", url.Values{"key": {newKey}}))
 	refused(t, reset(code))
 	deliver("/recover")
-	if !strings.Contains(<-replies, "No matching") {
-		t.Fatal("disconnected chat still received OTP")
+	deliver(start)
+	if len(replies) != 0 {
+		t.Fatal("bot replied to an unlinked chat or spent invitation")
 	}
+}
+
+func offeredKey(t *testing.T, q *request) (string, url.Values) {
+	t.Helper()
+	html := q.w.(*httptest.ResponseRecorder).Body.String()
+	key := regexp.MustCompile(`mz_[A-Za-z0-9_-]{43}`).FindString(html)
+	form := regexp.MustCompile(`name="confirmation" value="([^"]+)"`).FindStringSubmatch(html)
+	if key == "" || len(form) != 2 || strings.Count(html, key) != 1 || strings.Contains(html, "<nav") {
+		t.Fatal("expected an isolated key and confirmation")
+	}
+	q.w = httptest.NewRecorder()
+	return key, url.Values{"confirmation": {form[1]}, "saved": {"yes"}}
+}
+
+func TestRotateFailure(t *testing.T) {
+	s := testStore(t)
+	key := founder(t, s, "alice")
+	q := authorRequest(t, s, "alice", time.Now().Unix())
+	q.CSRF = token()
+	must(t, q.post("/rotate", url.Values{"key": {key}}))
+	replacement, saved := offeredKey(t, q)
+	saved.Del("saved")
+	refused(t, q.post("/rotate/confirm", saved))
+	saved.Set("saved", "yes")
+	other := *q
+	other.CSRF = token()
+	refused(t, other.post("/rotate/confirm", saved))
+	refused(t, q.confirmKey("recover", saved))
+	current, err := s.lookup("alice")
+	must(t, err)
+	if !current.accepts(key) {
+		t.Fatal("unconfirmed rotation changed the account")
+	}
+
+	// Simulate failure after Redis installed the key but before a session
+	// can be issued. The saved replacement must still work at /login.
+	_, err = s.do("SET", s.prefix+"session-seq", "unavailable")
+	must(t, err)
+	if err = q.post("/rotate/confirm", saved); err == nil {
+		t.Fatal("expected session creation failure")
+	}
+	_, err = s.do("DEL", s.prefix+"session-seq")
+	must(t, err)
+	refused(t, q.post("/rotate/confirm", saved))
+	refused(t, q.login("alice", key))
+	must(t, q.login("alice", replacement))
 }

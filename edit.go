@@ -82,6 +82,15 @@ func (q *request) changeItem(path string, f url.Values) error {
 		if err != nil {
 			return err
 		}
+		// Original bodies can live on another Redis instance. Avoid a
+		// write even on the first edit when the form was left unchanged.
+		current := it.Text
+		if it.Story() {
+			current = it.Title
+		}
+		if replacement == current && f.Get("version") == num(it.Version) && q.Now-it.Time < editWindow {
+			return q.redirect(it.Link())
+		}
 	} else if f.Get("confirm") != "yes" {
 		return bad("Confirm deletion first.")
 	}

@@ -5,7 +5,7 @@
     {{template "proof" .}}
     <label>Username<input name="name" autocomplete="username" minlength="3" maxlength="16" required pattern="[a-zA-Z][a-zA-Z0-9_]{2,15}"></label>
     <small>3–16 letters, numbers or underscores. Start with a letter.</small>
-    <p>{{if .ShowWelcome}}Our first users are giving away 1,000 welcome gifts of <strong>42 streetcred</strong>, up to three per network in 24 hours.{{else}}You start with 0 streetcred.{{end}} You can <a href="/about#streetcred">earn streetcred by reading</a> right away. Your browser solves a puzzle to slow down bots. Allow a few seconds, or longer on a phone or during a signup rush.</p>
+    <p>{{if .ShowWelcome}}Our first users are giving away 1,000 welcome gifts of <strong>42 streetcred</strong>, up to three per network in 24 hours.{{else}}You start with 0 streetcred.{{end}} You can <a href="/about#streetcred">earn streetcred by reading</a> right away. Your browser solves a puzzle to slow down bots. Allow a few seconds, or longer on a phone or when several people join from your network.</p>
     <button>Get access key</button>
     <output aria-live="polite"></output>
     <noscript>Signup requires JavaScript to solve the puzzle.</noscript>
@@ -25,30 +25,26 @@
 {{define "save-key"}}
 <main class="key-screen panel">
   <img src="/static/computer.svg" width="48" height="42" alt="">
-  <h1>Save your access key</h1>
-  <p>You’ll need this key to log in as <strong>{{.Signup.Name}}</strong>. Save it in your password manager. We can’t show it again.</p>
+  <h1>{{.Title}}</h1>
+  <p>You’ll need this key to log in as <strong>{{.Offer.Name}}</strong>. Save it in your password manager. We can’t show it again.</p>
   <div class="key-copy">
-    <textarea id="secret" aria-label="Access key" readonly rows="2" spellcheck="false" autocomplete="off">{{.Signup.Key}}</textarea>
+    <textarea id="secret" aria-label="Access key" readonly rows="2" spellcheck="false" autocomplete="off">{{.Offer.Key}}</textarea>
     <button type="button" class="secondary" hidden data-copy>Copy key</button>
   </div>
-  <form id="confirm-signup" method="post" action="/join/confirm" autocomplete="off">
-    {{template "csrf" .}}<input type="hidden" name="confirmation" value="{{.Signup.Confirmation}}">
+  <form id="confirm-key" method="post" action="/{{.Offer.Action}}/confirm" autocomplete="off">
+    {{template "csrf" .}}<input type="hidden" name="confirmation" value="{{.Offer.Confirmation}}">
     <label><input type="checkbox" name="saved" value="yes" required> I’ve saved my access key</label>
     <button>Continue</button>
   </form>
-  <small>Confirm within 15 minutes to create your account.</small>
+  {{if eq .Offer.Action "join"}}<small>Confirm within 15 minutes to create your account.</small>
+  {{else}}<small>Continue to replace your current key and sign out other sessions. {{if eq .Offer.Action "recover"}}Your Telegram code must still be valid.{{else}}Confirm within 15 minutes.{{end}}</small>{{end}}
 </main>
 {{end}}
 
 {{define "secret"}}
-  {{if eq .View "key"}}
-    <p>Welcome, <strong>{{.User.Name}}</strong>. Save your username and key in a password manager. This is the only time you’ll see this key. The original key can’t be recovered.</p>
-    {{if and .BotName (not .User.Linked)}}<p><a href="/account">Set up Telegram recovery</a> to replace a lost key.</p>{{end}}
-  {{else}}
-    <p>Keep this single-use pass safe. Redeem it within 30 calendar days (UTC), even while logged out. To reduce timing clues, wait before posting.</p>
-  {{end}}
+  <p>Keep this single-use pass safe. Redeem it within 30 calendar days (UTC), even while logged out. To reduce timing clues, wait before posting.</p>
   <div class="stack"><input id="secret" readonly aria-label="Secret" value="{{.Secret}}" autocomplete="off"><button type="button" hidden data-copy>Copy</button></div>
-  {{if eq .View "key"}}<a href="/">Start reading →</a>{{else}}<a href="/anonymous">Redeem a pass →</a>{{end}}
+  <a href="/anonymous">Redeem a pass →</a>
 {{end}}
 
 {{define "welcome"}}<span>Our first users welcome you to Macchina Zero with a gift of <strong>42 streetcred</strong>. <a href="/about#streetcred">How streetcred works</a></span>{{end}}
@@ -92,10 +88,10 @@
     </details>
   {{end}}
   <details><summary>Replace access key</summary>
-    <p>This signs out every other session. Save the new key when it appears. {{if .User.Linked}}Telegram recovery stays linked. Disconnect it first if you don’t recognize it.{{end}}</p>
+    <p>Save the new key on the next screen. Confirming it signs out every other session. {{if .User.Linked}}Telegram recovery stays linked. Disconnect it first if you don’t recognize it.{{end}}</p>
     <form method="post" action="/rotate" class="stack">
       {{template "csrf" .}}<label>Current access key<input name="key" type="password" autocomplete="current-password" required></label>
-      <button>Replace key and sign out other devices</button>
+      <button>Get a new key</button>
     </form>
   </details>
   <form method="post" action="/logout">{{template "csrf" .}}<button class="secondary">Log out</button></form>
@@ -130,7 +126,7 @@
     <p>Streetcred is your private balance for posting, voting and opening communities. You can earn and spend it from the moment you join. There’s no waiting period or minimum number of posts.</p>
     <p>Our earliest users are giving away 1,000 welcome gifts of <strong>42 streetcred</strong>. To slow down automated signups, only three accounts on the same network can receive one in any 24 hours. If you miss out, you start at zero and can earn your first credit by reading.</p>
     <h3 id="mining">Earning by reading</h3>
-    <p>Log in and read a feed or a discussion. After <strong>10 minutes of active reading</strong>, your browser automatically solves a small proof-of-work puzzle to earn 1 streetcred. Reading takes six rounds of work. Signup takes 96 rounds, rising to 192 or 384 when many people join in the same hour.</p>
+    <p>Log in and read a feed or a discussion. After <strong>10 minutes of active reading</strong>, your browser automatically solves a small proof-of-work puzzle to earn 1 streetcred. Reading takes six rounds of work. Signup takes 96 rounds, or 192 after three registrations on the same network in a UTC hour.</p>
     <p>Time adds up across visits. For example, five minutes in the morning and five in the afternoon can earn you a credit. The browser checks in every 30 seconds. Hidden tabs and long idle periods don’t count. Opening more tabs won’t speed things up.</p>
     <p>Mining pauses at a <strong>balance of 100</strong>. Spend some streetcred to start mining again. This is a balance limit, so there’s no midnight reset.</p>
     <p>After each reward, the wait for the next one depends on how long it’s been since you last posted a story, commented or voted. If you haven’t done any of those yet, the clock starts at signup.</p>
@@ -152,14 +148,14 @@
     <table>
       <thead><tr><th>Action</th><th>Streetcred</th></tr></thead>
       <tbody>
-        <tr><td>Comment or reply</td><td>1</td></tr>
+        <tr><td>Comment, reply or report a comment</td><td>1</td></tr>
         <tr><td>Submit a story</td><td>4</td></tr>
         <tr><td>Upvote a story or comment</td><td>2</td></tr>
         <tr><td>Downvote a comment</td><td>2</td></tr>
         <tr><td>Downvote a story</td><td>3</td></tr>
         <tr><td>Propose or back a community</td><td>8</td></tr>
         <tr><td>Buy an anonymous posting pass</td><td>12</td></tr>
-        <tr><td>React, report, save or subscribe</td><td>Free</td></tr>
+        <tr><td>React, save or subscribe</td><td>Free</td></tr>
       </tbody>
     </table>
     <h3>Votes and rewards</h3>
@@ -172,12 +168,12 @@
     <p>Your original photo stays on your device. The public drawing uses the C64 or ZX Spectrum palette. Keep it suitable for everyone. Moderators can remove an avatar and disable editing.</p>
     <h2>Posting and moderation</h2>
     <p>Stories and comments appear as soon as you post them. Members can post up to 4 stories and 60 comments per UTC day. Leave 10 minutes between stories and 30 seconds between comments. You can buy one anonymous pass per week.</p>
-    <p>For 24 hours after posting, you can edit a story’s title or a comment. You can also delete a story during that time if it has never received a comment. Anonymous stories aren’t linked to an account, so these controls are unavailable.</p>
+    <p>For 24 hours after posting, you can edit a story’s title or a comment. You can make five edits in ten minutes and 20 in 24 hours across all your posts. You can also delete a story during that time if it has never received a comment. Anonymous stories aren’t linked to an account, so these controls are unavailable.</p>
     <p>You can delete a comment at any time. Your name and text disappear, and replies stay under <strong>[deleted by user]</strong>. Deleting a post or comment doesn’t refund streetcred.</p>
     <h3><a href="/communities">Community proposals</a></h3>
     {{template "founding-rules" .Required}}
     <p>Streetcred held for a proposal counts toward your mining and earning limits. Your balance shows what you can spend.</p>
-    <p>Choose a reason and select Send report to flag a comment. Cancel sends nothing. Reporting is free and doesn’t change the score. Reports from {{.Reports}} different members put a comment on the moderators’ list. A moderator can hide it while keeping replies visible, remove a story and its discussion, or merge duplicate discussions.</p>
+    <p>Choose a reason and select Send report to flag a comment. Cancel sends nothing. Reports cost 1 streetcred each, up to 10 per UTC day. They don’t change the score. Reports from {{.Reports}} different members put a comment on the moderators’ list. A moderator can hide it while keeping replies visible, remove a story and its discussion, or merge duplicate discussions.</p>
     <h2>Reading</h2>
     <p>Top ranks stories by age and net votes. New shows every published story in order. Discussions close after 14 days. Use Newest to read replies across branches. Since last visit remembers a position in this browser only.</p>
     <p>The envelope turns orange for unread replies to your comments. Opening a thread leaves offscreen replies unread. The Replies page also includes responses to your stories.</p>

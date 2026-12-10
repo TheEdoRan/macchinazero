@@ -33,5 +33,7 @@ elseif op == 'unlock' and locked then
 else
     return '!Invalid avatar action.'
 end
-call('INCR',p..'revision')
+-- Guest pages can show the previous drawing for up to five seconds.
+-- Only a moderator's removal needs immediate eviction across workers.
+if op == 'lock' then call('INCR',p..'revision') end
 return 'ok'

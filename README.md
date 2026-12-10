@@ -64,14 +64,19 @@ guest cache and bounded request sizes cannot absorb an upstream bandwidth flood.
 ### Traffic limits and diagnostics
 
 Each process admits 96 simultaneous requests. At most 12 of these can serve
-discussion pages, including slow writes. The guest cache keeps up to 64 pages
+discussion pages, including slow writes. Up to 24 more discussions can wait
+250 ms for a slot without consuming the general pool. The guest cache keeps up to 64 pages
 for five seconds, with a 4 MiB limit per entry and a 16 MiB total budget.
 A shared revision invalidates cached content after removal or editing.
+Ordinary avatar saves use the five-second expiry. A moderator removing an
+avatar invalidates the cache immediately.
 
-Each address (IPv6 /64) gets 300 ordinary requests per minute, including up
+Each IPv4 address (or IPv6 /48) gets 300 ordinary requests per minute, including up
 to 45 POSTs and four signup proofs. Background reading, mining and inbox
 updates use a separate budget of 600 per address and 60 per signed-in
-reader. These fixed-size filters can occasionally share a bucket.
+reader. Each process tracks up to 16,384 exact sources and as many readers
+per minute. Further sources share an anonymous overflow budget that never
+produces a source alert. Further readers wait for the next minute.
 
 The server emits a threshold warning for rate limits, 12 login attempts
 or 30 votes in a minute. It records a category and a keyed daily source
@@ -94,6 +99,11 @@ The form sends no plaintext key back to the server. Reposting the same
 valid proof in the same browser for the same name reproduces the displayed
 key, so a page reload cannot invalidate a saved copy.
 
+Key replacement and recovery use the same save-before-confirm flow. Redis
+checks the current key or unspent Telegram code at confirmation. Until then
+the old key still works. If login fails after confirmation, sign in with
+the saved replacement.
+
 ## Telegram recovery
 
 Set MZ_TELEGRAM_TOKEN_FILE to a private file containing the BotFather token.
@@ -110,7 +120,7 @@ stays off. Normal access keys work during Telegram outages.
 2. Enter the eight-digit code and current access key in the original browser
    session. Each private chat can be linked to one account.
 3. For a lost key, send /recover to that bot, then open /recover on the site.
-   Enter your site username and the code. Save the replacement key. All
+   Enter your site username and the code. Save and confirm the new key. All
    earlier sessions and the old key stop working.
 4. To change chats, disconnect the current chat in Account using the current
    access key. Then link the new one.
@@ -119,7 +129,8 @@ Codes expire in five minutes and are consumed atomically with the change.
 Pairing allows five guesses in the original session with the current key.
 Recovery uses a random 22-character code with 132 bits of entropy. Failed
 guesses cannot invalidate it. Only the linked chat can request a replacement,
-at most once a minute.
+at most once a minute. Unknown chats and invalid links receive no reply.
+Each poll batch can deliver four replies concurrently with five-second timeouts.
 The web form cannot trigger a message. The bot never asks for an access key.
 Anyone with control of the linked Telegram account can reset the site key.
 Enable two-step verification on Telegram. Redis stores a keyed digest of the
@@ -187,7 +198,9 @@ The size limit reduces detail but cannot prevent abusive pixel art.
 ## Author controls
 
 Authors can edit the title of a story or the text of a comment for 24 hours
-from publication. Story deletion has the same deadline and requires an empty
+from publication. Each author can make five changes in ten minutes and 20 in
+24 hours across all items. Unchanged text consumes no quota and leaves the
+guest cache intact. Story deletion has the same deadline and requires an empty
 thread, including hidden or deleted comments. Comment deletion has no deadline.
 Replies keep their positions under `[deleted by user]`. Anonymous stories
 have no account owner and therefore no author controls.
@@ -231,10 +244,10 @@ to mark that page as read.
 
 Report opens a reason picker. Only an explicit confirmation for the displayed
 comment version counts. Cancel sends nothing. Moderators see reason totals
-without reporter names. Reporting costs nothing. Three distinct members
+without reporter names. Each accepted report costs 1 streetcred. Three distinct members
 reporting a comment put it in **To check** at /review. Set `-reports N` to
 choose a different threshold. Authors cannot report their own comments. A
-member can file 30 distinct reports per UTC day. Keeping a comment clears its
+member can file 10 distinct reports per UTC day. Keeping a comment clears its
 count. The same reporters can report a new version after an edit. Editing
 never clears a pending report or lets one person count twice.
 
@@ -281,7 +294,8 @@ ranking. Each community has its own Top and New. Following merges the latest
 stories of up to 32 subscriptions at read time.
 
 A valid /s/name shows the community, its pending proposal or an invitation.
-The creator and each backer reserve 8 streetcred. The required number of
+Each member can have three open proposals and start five per UTC day,
+including cancellations. The creator and each backer reserve 8 streetcred. The required number of
 additional votes is fixed when proposed (default two). The creator can cancel
 and refund everyone. Backers can withdraw their own vote. If the threshold is
 reached before 48 hours, the community opens, the payments become final and
@@ -304,8 +318,10 @@ HTTP(S) link candidates in each body. Further URLs stay visible as plain text.
 ### Proof of work
 
 A worker solves chained 16-bit SHA-256 generalized birthday puzzles. Signup
-uses 96 rounds. New challenges rise to 192 rounds after 64 successful
-registrations in the UTC hour and 384 after 256. Reading uses six rounds.
+uses 96 rounds, rising to 192 after three registrations from the same
+network in a UTC hour. Redis enforces the minimum when the key is confirmed.
+Prefetching cheap tickets cannot bypass the increase, and other networks
+keep their own difficulty. Reading uses six rounds.
 Increasing the round count keeps the solver's peak table size constant.
 Each proof tree has eight leaves. The server authenticates the difficulty,
 purpose, owner and issue time, then verifies each tree and the chain.
@@ -313,7 +329,7 @@ The work raises the cost of automation. A sufficiently resourced attacker
 can still solve puzzles and rotate networks.
 
 There is no global signup cutoff. Redis caps registrations at eight per
-IPv4 /24 or IPv6 /56 per UTC hour. Hourly counters use rotating keyed
+IPv4 /24 or IPv6 /48 per UTC hour. Hourly counters use rotating keyed
 digests. The separate welcome limit stores only the latest three grant
 timestamps and serial numbers under a keyed network digest for 24 hours.
 

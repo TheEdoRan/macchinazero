@@ -30,7 +30,7 @@ func TestAvatarChanges(t *testing.T) {
 	a, err := newApp(s, "https://example.test")
 	must(t, err)
 	founder(t, s, "operator")
-	_, err = s.run(accounts, "register", now, "alice", digest(token()), token(), "local", "local")
+	_, err = s.run(accounts, "register", now, "alice", digest(token()), token(), "local", "local", 192)
 	must(t, err)
 	_, err = s.insert(&item{content: content{Title: "Byline"}}, "alice", "", "", now)
 	must(t, err)
@@ -56,7 +56,10 @@ func TestAvatarChanges(t *testing.T) {
 	refused(t, q.post(path, form))
 	form.Set("art", art)
 	must(t, q.post(path, form))
-	for _, path := range []string{"/", "/item/1", "/u/alice"} {
+	if strings.Contains(get("/"), want) {
+		t.Fatal("ordinary save evicted guest pages")
+	}
+	for _, path := range []string{"/item/1", "/u/alice"} {
 		if !strings.Contains(get(path), want) {
 			t.Error("missing new drawing", path)
 		}
@@ -70,8 +73,8 @@ func TestAvatarChanges(t *testing.T) {
 	form.Set("previous", art)
 	form.Set("art", defaultAvatar("alice"))
 	must(t, q.post(path, form))
-	if strings.Contains(get("/"), want) {
-		t.Fatal("cached avatar survived reset")
+	if strings.Contains(get("/u/alice"), want) {
+		t.Fatal("profile retained the previous drawing")
 	}
 	form.Set("previous", "")
 	form.Set("art", art)
@@ -85,7 +88,7 @@ func TestAvatarChanges(t *testing.T) {
 	refused(t, mod.post(path, lock))
 	lock.Set("previous", art)
 	must(t, mod.post(path, lock))
-	if strings.Contains(get("/"), want) {
+	if strings.Contains(get("/item/1"), want) {
 		t.Fatal("moderated art still visible")
 	}
 	refused(t, q.post(path, form))

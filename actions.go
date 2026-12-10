@@ -131,10 +131,6 @@ func reservedUsername(name string) bool {
 	return false
 }
 
-type signup struct {
-	Name, Key, Confirmation string
-}
-
 // Until the reader saves the key, don't claim the username, create a
 // session or spend a welcome gift. Only the key's digest comes back.
 func (q *request) prepareSignup(f url.Values) error {
@@ -159,49 +155,8 @@ func (q *request) prepareSignup(f url.Values) error {
 	// A browser may resubmit the same POST on reload. Derive a stable
 	// key for this guest and random ticket so the saved copy still works.
 	key := "mz_" + q.sign("signup-key", q.CSRF, name+"."+ticket)
-	data := name + "." + digest(key) + "." + digest(ticket)
-	confirmation := data + "." + q.issue("join-confirm", q.CSRF+"."+data, q.Now)
-	return q.render(200, &page{request: q, Title: "Save your access key",
-		Signup: &signup{Name: name, Key: key, Confirmation: confirmation}})
-}
-
-func (q *request) confirmSignup(f url.Values) error {
-	if f.Get("saved") != "yes" {
-		return bad("Save your access key and check the box to continue.")
-	}
-	// Usernames and hex digests cannot contain dots. Authenticate all three
-	// fields and the guest browser before trusting any of them.
-	parts := strings.SplitN(f.Get("confirmation"), ".", 4)
-	if len(parts) != 4 {
-		return bad("Invalid signup. Please start again.")
-	}
-	data := strings.Join(parts[:3], ".")
-	if _, ok := q.check(parts[3], "join-confirm", q.CSRF+"."+data, q.Now, 900); !ok {
-		return bad("Signup expired. Start again to get a new key.")
-	}
-	name, keyHash, proofID := parts[0], parts[1], parts[2]
-	if reservedUsername(name) {
-		return bad("That username is reserved.")
-	}
-	// Redis checks the name again and consumes the original proof once,
-	// including when the same signup was submitted in multiple tabs.
-	network := q.networkPrefix()
-	hourly := q.sign("signup-network", num(q.Now/3600), network)
-	daily := q.sign("welcome-network", "", network)
-	if _, err := q.run(accounts, "register", q.Now, name, keyHash, proofID, hourly, daily); err != nil {
-		return err
-	}
-	user, err := q.lookup(name)
-	if err != nil {
-		return err
-	}
-	if user.keyHash != keyHash {
-		return bad("The access key changed. Log in again.")
-	}
-	if err := q.startSession(user); err != nil {
-		return err
-	}
-	return q.redirect("/")
+	level, _, _ := strings.Cut(ticket, ".")
+	return q.offerKey("join", name, key, digest(ticket)+":"+level)
 }
 
 func (q *request) post(path string, f url.Values) error {
@@ -217,7 +172,9 @@ func (q *request) post(path string, f url.Values) error {
 		case "/join":
 			return q.prepareSignup(f)
 		case "/join/confirm":
-			return q.confirmSignup(f)
+			return q.confirmKey("join", f)
+		case "/recover/confirm":
+			return q.confirmKey("recover", f)
 		case "/login":
 			user := strings.ToLower(strings.TrimSpace(f.Get("name")))
 			if err := q.login(user, strings.TrimSpace(f.Get("key"))); err != nil {
@@ -234,14 +191,10 @@ func (q *request) post(path string, f url.Values) error {
 		if !q.User.accepts(strings.TrimSpace(f.Get("key"))) {
 			return bad("Incorrect access key.")
 		}
-		key := "mz_" + token()
-		if _, err := q.run(accounts, "rotate", q.Now, name, q.User.keyHash, digest(key)); err != nil {
-			return err
-		}
-		if err := q.login(name, key); err != nil {
-			return err
-		}
-		return q.render(200, &page{request: q, View: "key", Title: "Save your new access key", Secret: key})
+		key := "mz_" + q.sign("rotate-key", q.CSRF, q.User.keyHash)
+		return q.offerKey("rotate", name, key, q.User.generation())
+	case "/rotate/confirm":
+		return q.confirmKey("rotate", f)
 	case "/logout":
 		if _, err := q.run(sessions, "logout", name, digest(q.cookie("session"))); err != nil {
 			return err
@@ -479,7 +432,7 @@ func (q *request) vote(f url.Values) error {
 	case "report":
 		// Old forms and browsers without dialog support take a full-page
 		// confirmation path. Opening it never records a report.
-		if f.Get("confirm") != "report" {
+		if f.Get("confirm") != "report" || f.Get("cost") != "1" {
 			it, err := q.get(id, name)
 			if err != nil {
 				return err
@@ -499,6 +452,13 @@ func (q *request) vote(f url.Values) error {
 	}
 	if err != nil {
 		return err
+	}
+	if result == "absent" {
+		if q.r.Header.Get("X-Fragment") == "vote" {
+			q.w.WriteHeader(http.StatusNoContent)
+			return nil
+		}
+		return q.redirect("/")
 	}
 	if q.r.Header.Get("X-Fragment") == "vote" {
 		it, err := q.get(id, name)

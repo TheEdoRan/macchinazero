@@ -38,7 +38,7 @@ func checkBodyGone(t *testing.T, s *store, it *item) {
 func TestAuthorStoryChanges(t *testing.T) {
 	s := testStore(t)
 	now := time.Now().Unix()
-	_, err := s.run(accounts, "register", now, "writer", digest(token()), token(), "network", "network")
+	_, err := s.run(accounts, "register", now, "writer", digest(token()), token(), "network", "network", 192)
 	must(t, err)
 	founder(t, s, "moderator")
 	q := authorRequest(t, s, "writer", now)

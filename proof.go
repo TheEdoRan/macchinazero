@@ -50,19 +50,16 @@ type challenge struct {
 }
 
 // Increase sequential work, not the peak size of the worker's two tables.
-// High signup volume makes the next puzzles harder without closing signup.
+// Only a burst on this network can make the next signup more expensive.
+// The registration script enforces the same threshold at commit time.
 func roundsFor(kind string, joins int) int {
 	if kind != "join" {
 		return 6
 	}
-	switch {
-	case joins >= 256:
-		return 384
-	case joins >= 64:
+	if joins >= 3 {
 		return 192
-	default:
-		return 96
 	}
+	return 96
 }
 
 func (s *store) challenge(kind, owner string, now int64) challenge {

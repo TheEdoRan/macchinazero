@@ -100,7 +100,7 @@ func TestCommentReactions(t *testing.T) {
 	now := time.Now().Unix()
 	founder(t, s, "writer")
 	founder(t, s, "other")
-	_, err := s.run(accounts, "register", now, "reader", digest(token()), token(), "network", "network")
+	_, err := s.run(accounts, "register", now, "reader", digest(token()), token(), "network", "network", 192)
 	must(t, err)
 	story := &item{content: content{Title: "Open thread"}}
 	_, err = s.insert(story, "writer", "", "", now)
@@ -218,12 +218,12 @@ func TestStreetcredAndSubscriptions(t *testing.T) {
 	for _, name := range []string{"ada", "bob", "charlie"} {
 		founder(t, s, name)
 	}
-	_, err := s.run(accounts, "register", now, "dana", digest(token()), "once", "network", "network")
+	_, err := s.run(accounts, "register", now, "dana", digest(token()), "once", "network", "network", 192)
 	must(t, err)
 	balance(t, s, "dana", 0)
 	_, err = s.run(accounts, "visit", now, "dana", now)
 	refused(t, err)
-	_, err = s.run(accounts, "register", now, "other", digest(token()), "once", "network", "network")
+	_, err = s.run(accounts, "register", now, "other", digest(token()), "once", "network", "network", 192)
 	refused(t, err)
 	for i := int64(0); i <= 600; i += 30 {
 		state, err := s.run(accounts, "reading", now+i, "dana")
@@ -317,7 +317,7 @@ func TestEarlyStorySubmission(t *testing.T) {
 		{"grantee", 1, 4096, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := s.run(accounts, "register", now-tc.age, tc.name, digest(token()), token(), "network", "network")
+			_, err := s.run(accounts, "register", now-tc.age, tc.name, digest(token()), token(), "network", "network", 192)
 			must(t, err)
 			_, err = s.do("HSET", s.prefix+"u:"+tc.name, "balance", tc.amount)
 			must(t, err)
@@ -354,7 +354,7 @@ func TestGrantAndVoteCredits(t *testing.T) {
 	s := testStore(t)
 	now := time.Now().Unix()
 	founder(t, s, "editor")
-	_, err := s.run(accounts, "register", now-7200, "reader", digest(token()), token(), "network", "network")
+	_, err := s.run(accounts, "register", now-7200, "reader", digest(token()), token(), "network", "network", 192)
 	must(t, err)
 	key := s.prefix + "u:reader"
 	_, err = s.do("HSET", key, "balance", 4096)
@@ -386,7 +386,7 @@ func TestModerationAndAnonymity(t *testing.T) {
 	endWelcomeGifts(t, s)
 	now := time.Now().Unix()
 	founder(t, s, "moderator")
-	_, err := s.run(accounts, "register", now, "member", digest(token()), "unique", "network", "network")
+	_, err := s.run(accounts, "register", now, "member", digest(token()), "unique", "network", "network", 192)
 	must(t, err)
 	root := &item{content: content{Title: "Go and Redis"}}
 	_, err = s.insert(root, "moderator", "dup", "", now)
@@ -484,14 +484,14 @@ func TestPublishBoundary(t *testing.T) {
 	now := time.Now().Unix()
 	founder(t, db, "founder")
 	for i := 0; i < 8; i++ {
-		_, err := db.run(accounts, "register", now-90000, fmt.Sprintf("reader%d", i), digest(token()), token(), "network", "network")
+		_, err := db.run(accounts, "register", now-90000, fmt.Sprintf("reader%d", i), digest(token()), token(), "network", "network", 192)
 		must(t, err)
 	}
 	for _, name := range []string{"reader0", "reader1"} {
 		_, err := db.run(accounts, "send", now, "founder", name, 9, token())
 		must(t, err)
 	}
-	_, err := db.run(accounts, "register", now-90000, "reader9", digest(token()), token(), "network", "network")
+	_, err := db.run(accounts, "register", now-90000, "reader9", digest(token()), token(), "network", "network", 192)
 	refused(t, err)
 	// An attacker who predicts the next ID cannot turn a comment into a story.
 	_, err = db.insert(&item{Root: 1, Parent: 1}, "reader0", "", "", now)

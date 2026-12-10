@@ -30,6 +30,7 @@ type app struct {
 	pages    *template.Template
 	slots    chan struct{}
 	threads  chan struct{}
+	waiters  chan struct{}
 	limit    admission
 	cache    pageCache
 	model    *moderator
@@ -56,7 +57,7 @@ func newApp(db *store, origin string) (*app, error) {
 	}
 	return &app{store: db, origin: origin, host: u.Host, secure: u.Scheme == "https",
 		pages: pages, Required: 2, Reports: defaultReports,
-		slots: make(chan struct{}, 96), threads: make(chan struct{}, 12)}, nil
+		slots: make(chan struct{}, 96), threads: make(chan struct{}, 12), waiters: make(chan struct{}, 24)}, nil
 }
 
 // systemd owns the socket and controls which local processes can reach it.

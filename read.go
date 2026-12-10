@@ -33,7 +33,7 @@ type page struct {
 	Closed                   bool
 	UnreadReplies            int
 	ShowWelcome              bool
-	Signup                   *signup
+	Offer                    *keyOffer
 }
 
 func (q *request) read(path string) error {
@@ -106,7 +106,7 @@ func (q *request) read(path string) error {
 				return err
 			}
 			p.ShowWelcome = gifts < 1000
-			joins, err := redis.Int(q.do("GET", q.prefix+"joins:"+num(q.Now/3600)))
+			joins, err := redis.Int(q.do("GET", q.prefix+"joins:"+num(q.Now/3600)+":"+q.signupNetwork()))
 			if err != nil && err != redis.ErrNil {
 				return err
 			}
