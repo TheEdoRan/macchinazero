@@ -27,6 +27,8 @@ var (
 )
 
 type account struct {
+	Avatar                           string
+	AvatarLocked                     bool
 	keyHash                          string
 	Name                             string
 	Balance, Held, Created, Accepted int64
@@ -45,7 +47,7 @@ func (s *store) lookup(name string) (*account, error) {
 	if m["created"] == "" {
 		return nil, missing()
 	}
-	return &account{Name: name, keyHash: m["key"], Created: number(m["created"]),
+	return &account{Name: name, Avatar: m["avatar"], AvatarLocked: m["avatar_locked"] == "1", keyHash: m["key"], Created: number(m["created"]),
 		Balance: number(m["balance"]), Held: number(m["held"]), Accepted: number(m["accepted"]),
 		Welcome: m["welcome"] == "42", WelcomePending: m["welcome_pending"] == "1",
 		Mod: m["mod"] == "1", Founder: m["founder"] == "1", Linked: m["telegram"] != ""}, nil
@@ -226,6 +228,8 @@ func (q *request) post(path string, f url.Values) error {
 		return &problem{401, "Sign in to continue."}
 	}
 	switch path {
+	case "/account/avatar":
+		return q.changeAvatar(f)
 	case "/rotate":
 		if !q.User.accepts(strings.TrimSpace(f.Get("key"))) {
 			return bad("Incorrect access key.")

@@ -5,8 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Macchina Zero</title>
 <link rel="icon" href="/static/computer.svg">
-<link rel="stylesheet" href="/static/site.css?v=9">
+<link rel="stylesheet" href="/static/site.css?v=10">
 <script src="/static/app.js?v=8" defer></script>
+{{if eq .View "account"}}
+<link rel="stylesheet" href="/static/avatar.css?v=1">
+{{if not .User.AvatarLocked}}<script type="module" src="/static/avatar.js?v=1"></script>{{end}}
+{{end}}
 </head>
 <body>
 {{if .Signup}}
@@ -36,7 +40,7 @@
         {{if eq .UnreadReplies 1}}{{$inbox = "1 unread reply"}}
         {{else if .UnreadReplies}}{{$inbox = printf "%d unread replies" .UnreadReplies}}{{end}}
         <a id="inbox" href="/replies" data-csrf="{{.CSRF}}" {{if .UnreadReplies}}class="unread"{{end}} title="{{$inbox}}" aria-label="{{$inbox}}">{{icon "mail"}}</a>
-        <a class="login" href="/account">{{avatar .User.Name}} <span>{{.User.Name}}</span>
+        <a class="login" href="/account">{{avatar .User.Name .User.Avatar}} <span>{{.User.Name}}</span>
           <b class="balance" aria-live="polite" aria-atomic="true"><span data-balance>{{.User.Balance}}</span> {{template "coin"}}</b>
         </a>
       {{else}}

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"html/template"
 	"net/url"
 	"regexp"
@@ -12,11 +10,14 @@ import (
 )
 
 var helpers = template.FuncMap{
-	"age":    age,
-	"date":   func(t int64) string { return time.Unix(t, 0).UTC().Format("2 Jan 2006, 15:04 UTC") },
-	"avatar": avatar,
-	"icon":   icon,
-	"body":   body,
+	"age":           age,
+	"date":          func(t int64) string { return time.Unix(t, 0).UTC().Format("2 Jan 2006, 15:04 UTC") },
+	"avatar":        avatar,
+	"defaultAvatar": defaultAvatar,
+	"c64":           func() string { return c64 },
+	"zx":            func() string { return zx },
+	"icon":          icon,
+	"body":          body,
 	"domain": func(raw string) string {
 		u, err := url.Parse(raw)
 		if err != nil {
@@ -54,33 +55,6 @@ func age(now, t int64) string {
 		return num(seconds/86400) + "d ago"
 	}
 	return time.Unix(t, 0).UTC().Format("2 Jan 2006")
-}
-
-// Only fixed drawing instructions are trusted. User input selects a palette
-// and bits in a mirrored bitmap, never SVG attributes or a URL.
-func avatar(name string) template.HTML {
-	hash := sha256.Sum256([]byte(name))
-	colors := []string{"985077", "286292", "437a68", "6243a5", "ad4b39", "3d7485", "805a31", "454998"}
-	var b strings.Builder
-	b.WriteString(`<svg class="avatar" aria-hidden="true" viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="#`)
-	b.WriteString(colors[int(hash[0])%len(colors)])
-	b.WriteString(`" d="M0 0h12v12H0z"/><path fill="#fff3cd" d="`)
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 5; x++ {
-			set := hash[1+y]&(1<<x) != 0
-			if y >= 2 && y <= 5 && x >= 1 {
-				set = true
-			}
-			if y == 3 && x == 2 {
-				set = false
-			}
-			if set {
-				fmt.Fprintf(&b, "M%d %dh1v1h-1zM%d %dh1v1h-1z", x+1, y+2, 10-x, y+2)
-			}
-		}
-	}
-	b.WriteString(`"/></svg>`)
-	return template.HTML(b.String())
 }
 
 var icons = map[string]string{

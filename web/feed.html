@@ -14,10 +14,20 @@
   </form>{{else}}<a class="subscribe" href="/login?next={{.Return}}">Log in to subscribe</a>{{end}}</div>
   <details class="sub-info"><summary>Community info</summary>
     <p>Opened {{date .Opened}}</p>
-    {{range $i, $name := .Founders}}<a class="author" href="/u/{{$name}}">{{avatar $name}} {{$name}}</a> {{if not $i}}(creator){{else}}(founder){{end}} {{end}}
+    {{range $i, $name := .Founders}}<a class="author" href="/u/{{$name}}">{{avatar $name (index $.FounderAvatars $i)}} {{$name}}</a> {{if not $i}}(creator){{else}}(founder){{end}} {{end}}
   </details>
 {{else if .Profile}}
-  <div class="bar"><h1>{{avatar .Title}} {{.Title}} {{if .Profile.Mod}}{{template "mod-badge"}}{{end}}</h1><span>Joined {{date .Profile.Created}} · {{.Profile.Accepted}} published</span></div>
+  <div class="bar profile"><h1>{{avatar .Title .Profile.Avatar}} {{.Title}} {{if .Profile.Mod}}{{template "mod-badge"}}{{end}}</h1><span>Joined {{date .Profile.Created}} · {{.Profile.Accepted}} published</span>
+    {{if and .User (eq .User.Name .Profile.Name) (not .Profile.AvatarLocked)}}<a href="/account#avatar">Edit avatar</a>
+    {{else if and .User .User.Mod (ne .User.Name .Profile.Name) (or .Profile.Avatar .Profile.AvatarLocked)}}
+    <details><summary>Moderate avatar</summary>
+      <form method="post" class="inline" action="/account/avatar">{{template "csrf" .}}
+        <input type="hidden" name="name" value="{{.Profile.Name}}"><input type="hidden" name="previous" value="{{.Profile.Avatar}}">
+        {{if .Profile.AvatarLocked}}<button name="action" value="unlock">Allow custom avatars again</button>
+        {{else}}<button name="action" value="lock">Remove avatar and disable editing</button>{{end}}
+      </form>
+    </details>{{end}}
+  </div>
 {{else if and (ne .Path "/") (ne .Path "/new") (ne .Path "/comments")}}
   <div class="bar"><h1>{{.Title}}</h1>{{if eq .Path "/review"}}<span>Comments reported by at least {{.Reports}} members. They stay public until hidden.</span>{{end}}</div>
 {{end}}
@@ -49,7 +59,7 @@
 
 {{define "mod-badge"}}<span class="mod-badge" title="Site moderator">MOD</span>{{end}}
 
-{{define "author"}}{{if .Anonymous}}<span class="author">{{avatar .Author}} {{.Author}}</span>{{else}}<a class="author" href="/u/{{.Author}}">{{avatar .Author}} {{.Author}}{{if .Mod}}{{template "mod-badge"}}{{end}}</a>{{end}}{{end}}
+{{define "author"}}{{if .Anonymous}}<span class="author">{{avatar .Author .Avatar}} {{.Author}}</span>{{else}}<a class="author" href="/u/{{.Author}}">{{avatar .Author .Avatar}} {{.Author}}{{if .Mod}}{{template "mod-badge"}}{{end}}</a>{{end}}{{end}}
 
 {{define "vote-fields"}}
 {{template "csrf" .}}<input type="hidden" name="id" value="{{.Item.ID}}"><input type="hidden" name="next" value="{{.Return}}">

@@ -155,6 +155,35 @@ Body storage precedes publication. An ambiguous timeout can leave an orphan.
 Never retry an uncertain payment blindly. Use separate standalone Redis
 instances, since the multi-key scripts are not Redis Cluster scripts.
 
+## Pixel avatars
+
+Open `/account#avatar` to edit the current drawing. The editor uses pointer
+events for mouse, touch and pen. With the canvas focused, use arrow keys to
+move and Space to paint. P, F and I select pen, flood fill and eyedropper.
+M toggles mirrored strokes. Ctrl or Command Z undoes a change, Shift redoes
+it. Drag the photo or use arrow keys to pan. Shift makes finer adjustments.
+
+The browser checks PNG and JPEG headers before decoding, with limits of 12
+MiB, 25 megapixels and 16,384 pixels per side. It resamples the selected crop
+to 128 × 128, then reduces each 8 × 8 block in linear light with weights
+adapted from [Weber et al.](https://doi.org/10.1145/2980179.2980239).
+A bounded lightness adjustment preserves outlines. Palette matching uses
+[Oklab](https://bottosson.github.io/posts/oklab/) and optional lightness-only
+error diffusion. The two fixed palettes are [Colodore for the C64](https://lospec.com/palette-list/colodore)
+and [ZX Spectrum](https://magicpixel.art/palettes/zx-spectrum) with a single
+black. They constrain the available colors, without hardware attribute limits.
+
+Only a palette identifier and 256 hex digits describe an avatar. The server
+validates that format and constructs inline SVG from constant colors and
+integer coordinates. It never accepts a photo, SVG file or custom color.
+The default remains username-derived. Restoring it deletes the user hash's
+`avatar` field. Anonymous stories keep their separate generated aliases.
+
+A moderator can use **Moderate avatar** on a profile to remove the drawing
+and lock editing, or later unlock it. Redis checks roles, locks and the
+previous drawing together and invalidates the guest cache on change.
+The size limit reduces detail but cannot prevent abusive pixel art.
+
 ## Author controls
 
 Authors can edit the title of a story or the text of a comment for 24 hours

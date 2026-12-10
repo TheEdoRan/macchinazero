@@ -54,7 +54,12 @@
 {{define "welcome"}}<span>Our first users welcome you to Macchina Zero with a gift of <strong>42 streetcred</strong>. <a href="/about#streetcred">How streetcred works</a></span>{{end}}
 
 {{define "account"}}
-  <div class="identity">{{template "account-name" .}} · <strong>{{.User.Balance}} streetcred</strong></div>
+  <div class="identity">{{template "account-name" .}} <strong>{{.User.Balance}} {{template "coin"}}</strong>
+    {{if .User.AvatarLocked}}<small>A moderator disabled avatar editing.</small>{{else}}
+    <button class="edit-avatar" type="button" aria-expanded="false" aria-controls="avatar-editor" hidden>Edit avatar</button>
+    <noscript>Enable JavaScript to edit your avatar.</noscript>{{end}}
+  </div>
+  {{if not .User.AvatarLocked}}{{template "avatar-editor" .}}{{end}}
   {{if .User.Held}}<p>Another {{.User.Held}} streetcred is held for <a href="/communities">community proposals</a>. It counts toward your earning limits.</p>{{end}}
   {{if .User.Welcome}}<p>You received a one-time welcome gift of 42 streetcred from our first users.</p>{{end}}
   <p class="inline"><a href="/saved">Saved</a> <a href="/replies">Replies</a> <a href="/activity">Your posts</a>{{if .User.Mod}} <a href="/review">To check</a>{{end}}</p>
@@ -95,7 +100,7 @@
   </details>
   <form method="post" action="/logout">{{template "csrf" .}}<button class="secondary">Log out</button></form>
 {{end}}
-{{define "account-name"}}<a class="author" href="/u/{{.User.Name}}">{{avatar .User.Name}} {{.User.Name}}</a>{{end}}
+{{define "account-name"}}<a class="author" href="/u/{{.User.Name}}">{{avatar .User.Name .User.Avatar}} {{.User.Name}}</a>{{end}}
 
 {{define "submit"}}
 {{if eq .Path "/submit"}}
@@ -162,6 +167,9 @@
     <p>An upvote can pay the author 1 after the undo window. Each voter can reward the same author twice a day. A story can earn back up to 4. Anonymous posts never earn credit.</p>
     <p>Regular earnings stop at 255 streetcred. A one-time grant can put you above that limit. Site founders can transfer streetcred for a 10% fee rounded up.</p>
     <p>Use React on someone else’s comment to choose Love, Fun, Insightful or WTF. Pick another to switch, or the same one to remove it. Reactions are free and don’t affect ranking.</p>
+    <h2 id="avatars">Avatars</h2>
+    <p>In <a href="/account#avatar">Account</a>, choose Edit avatar. Draw on the 16 × 16 grid, generate a character or crop a PNG or JPEG. Tap a generator again for a different drawing. You can edit any result before saving.</p>
+    <p>Your original photo stays on your device. The public drawing uses the C64 or ZX Spectrum palette. Keep it suitable for everyone. Moderators can remove an avatar and disable editing.</p>
     <h2>Posting and moderation</h2>
     <p>Stories and comments appear as soon as you post them. Members can post up to 4 stories and 60 comments per UTC day. Leave 10 minutes between stories and 30 seconds between comments. You can buy one anonymous pass per week.</p>
     <p>For 24 hours after posting, you can edit a story’s title or a comment. You can also delete a story during that time if it has never received a comment. Anonymous stories aren’t linked to an account, so these controls are unavailable.</p>

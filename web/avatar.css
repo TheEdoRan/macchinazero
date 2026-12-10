@@ -1,0 +1,75 @@
+/* Only the account page loads the editor and its tools. */
+.panel .edit-avatar {color:var(--active);background:none;box-shadow:none;padding:6px 0}
+.panel .edit-avatar:hover {text-decoration:underline}
+#avatar-editor {max-width:664px;margin:16px 0 24px;border:1px solid var(--border);box-shadow:3px 3px var(--line);font-size:14px;scroll-margin:10px}
+.studio {display:grid;grid-template-columns:288px minmax(0,1fr);gap:24px;padding:18px}
+#avatar-editor button {box-shadow:none;background:transparent;color:var(--active);font:600 13px/1.2 var(--mono);padding:8px 6px}
+#avatar-editor button:hover:enabled {background:var(--tint)}
+#avatar-editor button:disabled {opacity:.45;cursor:default}
+#avatar-editor button[aria-pressed=true] {color:var(--ink);background:var(--highlight);box-shadow:inset 0 -3px var(--sun)}
+.paint-tools,.paint-history,.palettes,.art-actions,.examples,.adjustments div {display:flex;align-items:center}
+.paint-tools,.palettes {margin-bottom:10px;border-bottom:1px solid var(--line)}
+.paint-tools {justify-content:space-between}
+.paint-tools button {display:flex;align-items:center;gap:4px}
+.paint-tools svg {width:15px;height:15px;fill:currentColor}
+#pixel-grid,#photo-crop {display:block;width:100%;height:auto;touch-action:none;cursor:crosshair;outline:1px solid var(--border)}
+#pixel-grid:focus-visible,#photo-crop:focus-visible {outline:3px solid #e27546;outline-offset:2px}
+.paint-history {gap:6px;margin-top:8px}
+.paint-history button:last-child {margin-left:auto}
+.examples {min-height:56px;gap:12px}
+.examples span {min-width:0;overflow-wrap:anywhere;font-weight:650}
+.examples small {display:block}
+.preview {border-radius:50%;width:48px;height:48px;image-rendering:pixelated;flex:none}
+.preview.small {width:24px;height:24px;margin-left:auto}
+.palettes {gap:6px;margin-top:12px}
+#avatar-editor .palettes button {padding:8px 12px}
+.inks {display:grid;grid-template-columns:repeat(8,1fr);gap:5px}
+#avatar-editor .inks button {padding:0;line-height:0;position:relative;box-shadow:none}
+.inks canvas {display:block;width:100%;height:auto;outline:1px solid #19163c22}
+.inks [aria-pressed=true]:after {content:"";position:absolute;inset:2px;border:2px solid white;box-shadow:0 0 0 2px var(--ink),inset 0 0 0 1px #111}
+.inks button:hover canvas {outline:2px solid var(--active)}
+.art-sources {margin-top:16px}
+.art-sources>small {font-size:12px;margin-left:10px}
+.creatures {display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:6px 0 12px}
+#avatar-editor .creatures button {display:grid;gap:5px;justify-items:center;min-width:0;padding:5px 0;font:500 12px system-ui}
+.creatures canvas {image-rendering:pixelated;display:block;width:38px;height:38px;border-radius:50%}
+#avatar-editor .import {display:block;width:100%;border:1px dashed var(--active);padding:10px}
+.import~small {display:block;margin:6px 0 0}
+.art-actions {gap:12px;justify-content:flex-end;border-top:1px solid var(--line);padding:12px 18px;background:var(--tint)}
+#avatar-editor .art-actions button:first-child {margin-right:auto;padding-left:0}
+#avatar-editor :is([type=submit],[data-use]) {background:var(--active);color:var(--paper);box-shadow:2px 2px var(--ink);padding:10px 14px}
+#avatar-editor :is([type=submit],[data-use]):hover:enabled {background:var(--ink)}
+#avatar-editor output:not(:empty) {display:block;padding:0 18px 12px;color:var(--voted)}
+#photo-crop {cursor:grab}
+#photo-crop:active {cursor:grabbing}
+.crop-tools strong {display:block;padding:6px 0 10px}
+#avatar-editor label {display:flex;gap:10px;align-items:center;font-size:13px;font-weight:500;margin:10px 0}
+#avatar-editor input {margin:0;padding:0;accent-color:var(--active)}
+#avatar-editor input[type=checkbox] {width:18px;height:18px}
+#avatar-editor input[type=range] {flex:1}
+.adjustments div {justify-content:space-between}
+#avatar-editor.cropping :is(.paint-tools,.paint-history,#pixel-grid,.art-sources,.art-actions) {display:none}
+#avatar-editor.cropping .preview:first-child {width:80px;height:80px}
+@media (max-width:730px) {
+  #avatar-editor {max-width:368px;margin-inline:auto}
+  .studio {display:flex;flex-direction:column;gap:6px;padding:12px}
+  .drawing,.art-options {width:100%;max-width:288px;margin:auto}
+  .paint-history {margin-top:4px}
+  .examples {min-height:38px}
+  .examples small {display:none}
+  .preview {width:36px;height:36px}
+  .palettes {margin-top:4px}
+  .art-actions {padding:10px;gap:5px}
+  #avatar-editor button {font-size:12px;padding:8px 4px}
+  #avatar-editor [type=submit] {padding:10px 8px}
+}
+
+#avatar-editor.cropping .inks button {opacity:1}
+#avatar-editor.cropping .inks button:after {display:none}
+@media (max-width:370px) {
+  .paint-tools svg {width:12px;height:12px}
+  .paint-tools button {gap:2px}
+  #avatar-editor .creatures button {font-size:10px}
+  #avatar-editor .art-actions button {font-size:11px}
+  .art-actions {padding-inline:6px;gap:3px}
+}

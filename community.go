@@ -25,6 +25,7 @@ type proposal struct {
 	*request
 	Name, Creator            string
 	Founders                 []string
+	Avatars                  []string
 	Required, Count          int
 	Opened, Started, Version int64
 	Backed                   bool
@@ -63,7 +64,7 @@ func (p *page) communityRows(name string) ([]proposal, error) {
 			return nil, err
 		}
 		pr := proposal{request: p.request}
-		if _, err := redis.Scan(data, &pr.Name, &pr.Opened, &pr.Started, &pr.Required, &pr.Version, &pr.Founders); err != nil {
+		if _, err := redis.Scan(data, &pr.Name, &pr.Opened, &pr.Started, &pr.Required, &pr.Version, &pr.Founders, &pr.Avatars); err != nil {
 			return nil, err
 		}
 		if len(pr.Founders) == 0 {
@@ -98,6 +99,7 @@ func (p *page) community(name string) error {
 		p.View, p.Proposal = "pending", &rows[0]
 	} else {
 		p.Sub, p.Opened, p.Founders = name, rows[0].Opened, rows[0].Founders
+		p.FounderAvatars = rows[0].Avatars
 	}
 	return nil
 }

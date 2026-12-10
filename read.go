@@ -14,9 +14,10 @@ const (
 )
 
 type page struct {
-	Founders []string
-	Opened   int64
-	Followed []string
+	Founders       []string
+	FounderAvatars []string
+	Opened         int64
+	Followed       []string
 	*request
 	View, Title, Message     string
 	Path, Next, Prev, Return string

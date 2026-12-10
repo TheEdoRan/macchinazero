@@ -159,6 +159,7 @@ type item struct {
 	ID, Root, Parent            int64
 	BodyRoot, Into              int64
 	Author, Sub, Status, Review string
+	Avatar                      string
 	Time, Seq, Version          int64
 	replacement                 string
 	HasComments                 bool
@@ -280,10 +281,11 @@ func (s *store) items(ids []int64, viewer string) ([]*item, error) {
 
 // Stale references can remain in bookmarks and other members' profiles.
 // Check each distinct thread once before fetching any reply bodies.
-// Moderator badges reflect the current role, even on older submissions.
+// Read current badges and drawings once per visible author in this pipeline.
 func (s *store) checkContext(items []*item) error {
 	var authors []string
 	mods := make(map[string]bool)
+	avatars := make(map[string]string)
 	var ids []int64
 	live := make(map[int64]bool)
 	for _, it := range items {
@@ -307,8 +309,10 @@ func (s *store) checkContext(items []*item) error {
 		}
 	}
 	for _, name := range authors {
-		if err := c.Send("HGET", s.prefix+"u:"+name, "mod"); err != nil {
-			return err
+		for _, field := range []string{"mod", "avatar"} {
+			if err := c.Send("HGET", s.prefix+"u:"+name, field); err != nil {
+				return err
+			}
 		}
 	}
 	if err := c.Flush(); err != nil {
@@ -327,9 +331,13 @@ func (s *store) checkContext(items []*item) error {
 			return err
 		}
 		mods[name] = role == "1"
+		avatars[name], err = redis.String(c.Receive())
+		if err != nil && err != redis.ErrNil {
+			return err
+		}
 	}
 	for _, it := range items {
-		it.Mod = mods[it.Author]
+		it.Mod, it.Avatar = mods[it.Author], avatars[it.Author]
 		if !it.Story() && !live[it.Root] {
 			it.Status = "hidden"
 		}

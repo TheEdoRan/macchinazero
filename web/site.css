@@ -24,7 +24,13 @@ h1 {font-size:22px;letter-spacing:-.03em;line-height:1.3}
 h2 {font-size:17px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
 small {font-size:13px;color:var(--muted);font-weight:400}
 .icon {width:16px;height:16px;flex-shrink:0;vertical-align:-.16em}
-.avatar {width:16px;height:16px;flex-shrink:0}
+.avatar {width:24px;height:24px;flex:none;border-radius:50%;vertical-align:middle}
+.login .avatar,.comment .avatar {width:28px;height:28px}
+.profile h1,.identity,.identity strong {display:flex;align-items:center;gap:8px}
+.identity {flex-wrap:wrap;gap:14px}
+.identity .author {font-size:17px;font-weight:650;color:var(--ink);gap:10px}
+.profile .avatar,.identity .avatar {width:48px;height:48px}
+.profile details form {margin-top:10px}
 .skip {position:absolute;left:8px;top:-100px;background:var(--paper);padding:8px;z-index:5}
 .skip:focus {top:8px}
 .mast {display:flex;align-items:center;gap:15px;height:100px;padding:0 25px;background:#372f81 url(/static/sky.svg) center bottom / 100% 100% no-repeat;image-rendering:pixelated}
@@ -108,7 +114,7 @@ footer a {color:inherit}
 .bar {padding:16px 24px;border-bottom:1px solid var(--line)}
 .bar {background:var(--tint);font-size:14px}
 .bar h1 {font-size:17px}
-.bar span {color:var(--muted)}
+.bar>span {color:var(--muted)}
 .bar a[aria-current] {font-weight:650;color:var(--ink);text-decoration:underline;text-underline-offset:4px}
 .bar input {max-width:350px;flex:1}
 .stack {display:flex;flex-direction:column;align-items:flex-start;gap:14px;max-width:620px;margin:18px 0 22px}
@@ -271,5 +277,5 @@ dialog.panel [value=cancel] {background:var(--tint);box-shadow:none;color:var(--
 .bar .subscribe button {font-size:13px;padding:8px 11px}
 .sub-info {padding:10px 24px;font-size:13px;border-bottom:1px solid var(--line);color:var(--muted)}
 .sub-info p {margin:8px 0}
-.sub-info .author {margin-left:10px}
+.sub-info .author {margin-left:10px;vertical-align:middle}
 .sub-info .author:first-of-type {margin-left:0}
