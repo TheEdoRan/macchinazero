@@ -5,7 +5,10 @@
   {{range .Followed}}<a href="/s/{{.}}" {{if eq $.Sub .}}aria-current="page"{{end}}>#{{.}}</a>{{end}}
 </div>{{end}}
 {{if eq .Path "/search"}}
-  <form class="bar" method="get" action="/search"><input aria-label="Title keyword" name="q" value="{{.Query}}" placeholder="One title keyword" maxlength="48" required><button>Search</button></form>
+  <form class="bar title-search" role="search" method="get" action="/search">
+    <input aria-label="One keyword from a title" name="q" value="{{.Query}}" placeholder="One keyword" maxlength="48" required>
+    <button>Search recent titles</button>
+  </form>
 {{else if eq .Path "/following"}}<div class="bar"><h1>Following</h1><span>Newest stories from your communities</span></div>
 {{else if .Sub}}
   <div class="bar"><h1>{{.Title}}</h1><a href="/s/{{.Sub}}" {{if not .Mode}}aria-current="page"{{end}}>Top</a><a href="/s/{{.Sub}}?show=new" {{if .Mode}}aria-current="page"{{end}}>New</a>
@@ -44,7 +47,7 @@
   {{else}}{{template "comment" (row $ .)}}{{end}}
 {{else}}
   <div class="empty">
-    {{if eq .Path "/search"}}{{if .Query}}No matches for “{{.Query}}”.{{else}}Find a story by a word in its title.{{end}}
+    {{if eq .Path "/search"}}{{if .Query}}No recent titles match “{{.Query}}”.{{else}}Enter one word to find up to 500 matching stories, newest first.{{end}}
     {{else if eq .Path "/following"}}No stories here yet. <a href="/communities">Browse communities</a>
     {{else if eq .Path "/saved"}}No bookmarks yet. Use the bookmark beside a story or comment to save it here.
     {{else if eq .Path "/replies"}}Replies to your stories and comments will appear here.

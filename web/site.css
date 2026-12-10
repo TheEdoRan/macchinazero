@@ -116,7 +116,10 @@ footer a {color:inherit}
 .bar h1 {font-size:17px}
 .bar>span {color:var(--muted)}
 .bar a[aria-current] {font-weight:650;color:var(--ink);text-decoration:underline;text-underline-offset:4px}
-.bar input {max-width:350px;flex:1}
+.title-search input {max-width:350px;flex:1 1 9rem}
+@media(max-width:390px) {
+  .title-search input,.title-search button {flex-basis:100%;max-width:none}
+}
 .stack {display:flex;flex-direction:column;align-items:flex-start;gap:14px;max-width:620px;margin:18px 0 22px}
 .stack label {font-size:14px;font-weight:600;width:100%}
 input,textarea,select {display:block;min-width:0;width:100%;border:1px solid var(--border);background:var(--paper);font:16px/1.45 system-ui,sans-serif;padding:9px 11px}

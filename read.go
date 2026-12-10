@@ -68,7 +68,7 @@ func (q *request) read(path string) error {
 	case "/comments":
 		p.Title, key = "Comments", "comments"
 	case "/search":
-		p.Title, p.Query = "Search", strings.TrimSpace(args.Get("q"))
+		p.Title, p.Query = "Search recent titles", strings.TrimSpace(args.Get("q"))
 		if p.Query != "" {
 			words := terms(p.Query)
 			if len(words) == 0 {

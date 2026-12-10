@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Macchina Zero</title>
 <link rel="icon" href="/static/computer.svg">
-<link rel="stylesheet" href="/static/site.css?v=10">
+<link rel="stylesheet" href="/static/site.css?v=11">
 <script src="/static/app.js?v=8" defer></script>
 {{if eq .View "account"}}
 <link rel="stylesheet" href="/static/avatar.css?v=1">
@@ -33,7 +33,7 @@
       <a href="/communities" {{if or (eq .Path "/communities") .Proposal}}aria-current="page"{{end}}>Communities</a>
     </div>
     <div class="tools">
-      <a class="search" href="/search" aria-label="Search stories" title="Search">{{icon "search"}}</a>
+      <a class="search" href="/search" aria-label="Search recent titles" title="Search recent titles">{{icon "search"}}</a>
       <a class="submit" title="Submit a story" href="/submit{{if .Sub}}?sub={{.Sub}}{{end}}">{{icon "plus"}} Submit</a>
       {{if .User}}
         {{$inbox := "Replies"}}
