@@ -1,0 +1,4 @@
+/macchinazero
+*.test
+.env
+.DS_Store

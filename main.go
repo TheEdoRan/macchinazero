@@ -1,0 +1,188 @@
+// Macchina Zero is a server-rendered news and discussion site backed by Redis.
+package main
+
+import (
+	"context"
+	"embed"
+	"flag"
+	"fmt"
+	"html/template"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+//go:embed web/* scripts/*.lua
+var files embed.FS
+
+type app struct {
+	*store
+	origin   string
+	host     string
+	secure   bool
+	proxy    bool
+	pages    *template.Template
+	slots    chan struct{}
+	limit    admission
+	cache    pageCache
+	model    *moderator
+	bot      *telegram
+	Required int
+	Reports  int
+}
+
+const defaultReports = 3
+
+func newApp(db *store, origin string) (*app, error) {
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" ||
+		u.RawQuery != "" || u.Fragment != "" || u.Scheme+"://"+u.Host != origin {
+		return nil, fmt.Errorf("origin must be a scheme and host, without a trailing slash")
+	}
+	ip := net.ParseIP(u.Hostname())
+	if u.Scheme != "https" && !(u.Scheme == "http" && (ip.IsLoopback() || u.Hostname() == "localhost")) {
+		return nil, fmt.Errorf("HTTP is allowed only on loopback")
+	}
+	pages, err := template.New("site").Funcs(helpers).ParseFS(files, "web/*.html")
+	if err != nil {
+		return nil, err
+	}
+	return &app{store: db, origin: origin, host: u.Host, secure: u.Scheme == "https",
+		pages: pages, Required: 2, Reports: defaultReports, slots: make(chan struct{}, 96)}, nil
+}
+
+// systemd owns the socket and controls which local processes can reach it.
+// Accept exactly one Unix listener, never a TCP socket passed by mistake.
+func listen(addr string) (net.Listener, error) {
+	if addr != "systemd" {
+		return net.Listen("tcp", addr)
+	}
+	if os.Getenv("LISTEN_PID") != fmt.Sprint(os.Getpid()) || os.Getenv("LISTEN_FDS") != "1" {
+		return nil, fmt.Errorf("expected a single socket from systemd")
+	}
+	f := os.NewFile(3, "http.socket")
+	defer f.Close()
+	l, err := net.FileListener(f)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := l.(*net.UnixListener); !ok {
+		l.Close()
+		return nil, fmt.Errorf("expected a Unix socket from systemd")
+	}
+	return l, nil
+}
+
+func main() {
+	addr := flag.String("listen", "127.0.0.1:8080", "HTTP listen address or systemd")
+	origin := flag.String("origin", "http://127.0.0.1:8080", "public origin")
+	proxy := flag.Bool("proxy", false, "trust a loopback or Unix socket proxy that overwrites X-Real-IP")
+	founder := flag.String("founder", "", "create a founder and moderator, print their key, then exit")
+	demo := flag.Bool("demo", false, "serve example content in a separate Redis namespace on loopback")
+	required := flag.Int("backers", 2, "additional paid votes needed to open a proposed community")
+	reports := flag.Int("reports", defaultReports, "distinct reports needed to queue a comment for moderators")
+	flag.Parse()
+	if *reports < 1 || *reports > 1000 {
+		log.Fatal("reports must be between 1 and 1000")
+	}
+	if *addr == "systemd" && !*proxy {
+		log.Fatal("systemd sockets require -proxy")
+	}
+	if *required < 1 || *required > 100 {
+		log.Fatal("backers must be between 1 and 100")
+	}
+
+	prefix := "mz:"
+	if *demo {
+		host, _, err := net.SplitHostPort(*addr)
+		if err != nil || !net.ParseIP(host).IsLoopback() || *proxy {
+			log.Fatal("demo requires a loopback listener without a proxy")
+		}
+		prefix = "mzdemo:"
+	}
+	endpoint := os.Getenv("REDIS_URL")
+	if endpoint == "" {
+		endpoint = "redis://127.0.0.1:6379"
+	}
+	db, err := openStore(prefix, endpoint, os.Getenv("MZ_RANGES"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.close()
+	if *founder != "" {
+		key, err := db.createFounder(strings.ToLower(*founder))
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(key)
+		return
+	}
+
+	a, err := newApp(db, *origin)
+	if err != nil {
+		log.Fatal(err)
+	}
+	a.proxy = *proxy
+	a.Required = *required
+	a.Reports = *reports
+	if *demo {
+		if err := db.seed(); err != nil {
+			log.Fatal(err)
+		}
+	} else {
+		a.model, err = configuredModerator()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	listener, err := listen(*addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if !*demo {
+		token := os.Getenv("MZ_TELEGRAM_TOKEN")
+		if path := os.Getenv("MZ_TELEGRAM_TOKEN_FILE"); path != "" {
+			data, err := os.ReadFile(path)
+			if err != nil || len(strings.TrimSpace(string(data))) == 0 || token != "" {
+				log.Fatal("configure a single readable, nonempty Telegram token source")
+			}
+			token = strings.TrimSpace(string(data))
+		}
+		if token != "" {
+			a.bot = newTelegram(token)
+			go a.pollTelegram(ctx)
+		}
+	}
+	// Convert any pre-hold proposals before accepting requests.
+	if _, err := db.run(communities, "adopt", time.Now().Unix()); err != nil {
+		log.Fatal(err)
+	}
+	go a.maintain(ctx)
+	srv := &http.Server{Handler: a, MaxHeaderBytes: 16 << 10,
+		ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 45 * time.Second}
+	done := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		deadline, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(deadline); err != nil {
+			log.Print(err)
+		}
+		close(done)
+	}()
+	log.Printf("Macchina Zero on %s (listening on %s)", a.origin, *addr)
+	if err := srv.Serve(listener); err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+	<-done
+}

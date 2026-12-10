@@ -1,0 +1,71 @@
+-- Only the bot worker can issue codes. Redis holds keyed digests of the chat
+-- ID and code. Neither a Telegram username nor a phone number is used.
+local p, op, who, proof, value, binding = unpack(ARGV)
+local call = redis.call
+local function account(name) return p..'u:'..name end
+local function owner(chat) return p..'tg:owner:'..chat end
+local invalid = '!Invalid or expired code. Request a new one in Telegram.'
+
+if op == 'begin' then
+    if call('HEXISTS',account(who),'telegram') == 1 then return '!Already linked.' end
+    -- Replace any previous invitation. A stolen link alone cannot bind a chat.
+    local previous = call('GET',p..'tg:invite:'..who)
+    if previous then call('DEL',p..'tg:start:'..previous) end
+    call('DEL',p..'tg:pair:'..who)
+    call('SET',p..'tg:invite:'..who,proof,'EX',600)
+    call('SET',p..'tg:start:'..proof,who..':'..binding,'EX',600)
+    return 'ok'
+end
+
+if op == 'pair' or op == 'recover' then
+    -- who is the pseudonymous chat identifier on the bot side.
+    local name, session
+    if op == 'pair' then
+        local invite = call('GETDEL',p..'tg:start:'..value)
+        if not invite or call('EXISTS',owner(who)) == 1 then return 'invalid' end
+        name,session = string.match(invite,'^([a-z0-9_]+):(.+)$')
+        if not name or call('HEXISTS',account(name),'telegram') == 1 then return 'invalid' end
+    else
+        name = call('GET',owner(who))
+        if not name or call('HGET',account(name),'telegram') ~= who then return 'invalid' end
+        if not call('SET',p..'tg:cool:'..who,1,'NX','EX',60) then return 'wait' end
+    end
+    local challenge = p..'tg:'..op..':'..name
+    call('HSET',challenge,'chat',who,'code',proof,'tries',0,'session',session or '')
+    call('EXPIRE',challenge,300)
+    return 'sent'
+end
+
+local user = account(who)
+if op == 'unlink' then
+    if call('HGET',user,'key') ~= proof then return '!Incorrect access key.' end
+    local chat = call('HGET',user,'telegram')
+    if chat then call('DEL',owner(chat)) end
+    call('HDEL',user,'telegram')
+    call('DEL',p..'tg:pair:'..who,p..'tg:recover:'..who)
+    return 'ok'
+end
+
+-- A failed guess consumes an attempt. A correct guess and the corresponding
+-- key rotation or link commit together, so two requests cannot reuse a code.
+local pair = op == 'confirm'
+if not pair and op ~= 'reset' then return invalid end
+local challenge = p..(pair and 'tg:pair:' or 'tg:recover:')..who
+local expected = call('HGET',challenge,'code')
+if not expected then return invalid end
+if proof ~= expected then
+    if call('HINCRBY',challenge,'tries',1) >= 5 then call('DEL',challenge) end
+    return invalid
+end
+local chat = call('HGET',challenge,'chat')
+if pair then
+    if call('HGET',challenge,'session') ~= binding or call('HGET',user,'key') ~= value then return invalid end
+    if call('EXISTS',owner(chat)) == 1 or call('HEXISTS',user,'telegram') == 1 then return invalid end
+    call('SET',owner(chat),who)
+    call('HSET',user,'telegram',chat)
+else
+    if call('HGET',user,'telegram') ~= chat or call('GET',owner(chat)) ~= who then return invalid end
+    call('HSET',user,'key',value)
+end
+call('DEL',challenge)
+return 'ok'

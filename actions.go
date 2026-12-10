@@ -1,0 +1,520 @@
+package main
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/gomodule/redigo/redis"
+)
+
+var (
+	communities   = script("community")
+	accounts      = script("account")
+	publish       = script("publish")
+	moderate      = script("moderate")
+	mergeBatch    = script("merge")
+	votes         = script("vote")
+	username      = regexp.MustCompile("^[a-z][a-z0-9_]{2,15}$")
+	communityName = regexp.MustCompile("^[a-z][a-z0-9]{1,19}$")
+)
+
+type account struct {
+	keyHash                          string
+	Name                             string
+	Balance, Held, Created, Accepted int64
+	Founder, Mod, Linked             bool
+	Welcome, WelcomePending          bool
+}
+
+func (s *store) lookup(name string) (*account, error) {
+	if !username.MatchString(name) {
+		return nil, missing()
+	}
+	m, err := redis.StringMap(s.do("HGETALL", s.prefix+"u:"+name))
+	if err != nil {
+		return nil, err
+	}
+	if m["created"] == "" {
+		return nil, missing()
+	}
+	return &account{Name: name, keyHash: m["key"], Created: number(m["created"]),
+		Balance: number(m["balance"]), Held: number(m["held"]), Accepted: number(m["accepted"]),
+		Welcome: m["welcome"] == "42", WelcomePending: m["welcome_pending"] == "1",
+		Mod: m["mod"] == "1", Founder: m["founder"] == "1", Linked: m["telegram"] != ""}, nil
+}
+
+func (s *store) session(sid string) (*account, error) {
+	name, err := redis.String(s.do("GET", s.prefix+"session:"+digest(sid)))
+	if err == redis.ErrNil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	name, generation, _ := strings.Cut(name, ":")
+	user, err := s.lookup(name)
+	if err != nil {
+		return nil, err
+	}
+	if generation != user.generation() {
+		return nil, nil
+	}
+	return user, nil
+}
+
+// A short fingerprint binds sessions to the key that authorized them. A
+// rotation invalidates every existing session without scanning session keys.
+func (u *account) generation() string { return digest(u.keyHash)[:24] }
+
+func (u *account) accepts(key string) bool {
+	return hmac.Equal([]byte(u.keyHash), []byte(digest(key)))
+}
+
+func (q *request) login(name, key string) error {
+	user, err := q.lookup(name)
+	if err != nil {
+		if _, ok := err.(*problem); ok {
+			return bad("Incorrect username or access key.")
+		}
+		return err
+	}
+	if !user.accepts(key) {
+		return bad("Incorrect username or access key.")
+	}
+	return q.startSession(user)
+}
+
+func (q *request) startSession(user *account) error {
+	const ttl = 30 * 86400
+	sid := token()
+	if _, err := q.do("SET", q.prefix+"session:"+digest(sid), user.Name+":"+user.generation(), "EX", ttl); err != nil {
+		return err
+	}
+	q.setCookie("session", sid, ttl)
+	q.CSRF = q.sign("form", sid, "")
+	q.User = user
+	return nil
+}
+
+func (s *store) createFounder(name string) (string, error) {
+	if !username.MatchString(name) {
+		return "", bad("Use 3–16 lowercase letters, digits or underscores, starting with a letter.")
+	}
+	key := "mz_" + token()
+	now, err := redis.Strings(s.do("TIME"))
+	if err != nil {
+		return "", err
+	}
+	_, err = s.run(accounts, "founder", now[0], name, digest(key))
+	return key, err
+}
+
+type signup struct {
+	Name, Key, Confirmation string
+}
+
+// Until the reader saves the key, don't claim the username, create a
+// session or spend a welcome gift. Only the key's digest comes back.
+func (q *request) prepareSignup(f url.Values) error {
+	name := strings.ToLower(strings.TrimSpace(f.Get("name")))
+	if !username.MatchString(name) {
+		return bad("Use 3–16 letters, digits or underscores, starting with a letter.")
+	}
+	ticket := f.Get("ticket")
+	if _, err := q.verify(ticket, f.Get("proof"), "join", q.CSRF, q.Now); err != nil {
+		return err
+	}
+	taken, err := redis.Bool(q.do("EXISTS", q.prefix+"u:"+name))
+	if err != nil {
+		return err
+	}
+	if taken {
+		return bad("That username is taken.")
+	}
+	// A browser may resubmit the same POST on reload. Derive a stable
+	// key for this guest and random ticket so the saved copy still works.
+	key := "mz_" + q.sign("signup-key", q.CSRF, name+"."+ticket)
+	data := name + "." + digest(key) + "." + digest(ticket)
+	confirmation := data + "." + q.issue("join-confirm", q.CSRF+"."+data, q.Now)
+	return q.render(200, &page{request: q, Title: "Save your access key",
+		Signup: &signup{Name: name, Key: key, Confirmation: confirmation}})
+}
+
+func (q *request) confirmSignup(f url.Values) error {
+	if f.Get("saved") != "yes" {
+		return bad("Save your access key and check the box to continue.")
+	}
+	// Usernames and hex digests cannot contain dots. Authenticate all three
+	// fields and the guest browser before trusting any of them.
+	parts := strings.SplitN(f.Get("confirmation"), ".", 4)
+	if len(parts) != 4 {
+		return bad("Invalid signup. Please start again.")
+	}
+	data := strings.Join(parts[:3], ".")
+	if _, ok := q.check(parts[3], "join-confirm", q.CSRF+"."+data, q.Now, 900); !ok {
+		return bad("Signup expired. Start again to get a new key.")
+	}
+	name, keyHash, proofID := parts[0], parts[1], parts[2]
+	// Redis checks the name again and consumes the original proof once,
+	// including when the same signup was submitted in multiple tabs.
+	if _, err := q.run(accounts, "register", q.Now, name, keyHash, proofID, q.signupNetwork()); err != nil {
+		return err
+	}
+	user, err := q.lookup(name)
+	if err != nil {
+		return err
+	}
+	if user.keyHash != keyHash {
+		return bad("The access key changed. Log in again.")
+	}
+	if err := q.startSession(user); err != nil {
+		return err
+	}
+	return q.redirect("/")
+}
+
+func (q *request) post(path string, f url.Values) error {
+	name := q.viewer()
+	if path == "/recover" || strings.HasPrefix(path, "/telegram/") {
+		return q.telegramAction(path, f)
+	}
+	if path == "/anonymous" {
+		return q.submit(f, true)
+	}
+	if name == "" {
+		switch path {
+		case "/join":
+			return q.prepareSignup(f)
+		case "/join/confirm":
+			return q.confirmSignup(f)
+		case "/login":
+			user := strings.ToLower(strings.TrimSpace(f.Get("name")))
+			if err := q.login(user, strings.TrimSpace(f.Get("key"))); err != nil {
+				return err
+			}
+			return q.redirect(localPath(f.Get("next")))
+		}
+		return &problem{401, "Sign in to continue."}
+	}
+	switch path {
+	case "/rotate":
+		if !q.User.accepts(strings.TrimSpace(f.Get("key"))) {
+			return bad("Incorrect access key.")
+		}
+		key := "mz_" + token()
+		if _, err := q.run(accounts, "rotate", q.Now, name, q.User.keyHash, digest(key)); err != nil {
+			return err
+		}
+		if err := q.login(name, key); err != nil {
+			return err
+		}
+		return q.render(200, &page{request: q, View: "key", Title: "Save your new access key", Secret: key})
+	case "/logout":
+		if _, err := q.do("DEL", q.prefix+"session:"+digest(q.cookie("session"))); err != nil {
+			return err
+		}
+		q.setCookie("session", "", -1)
+		return q.redirect("/")
+	case "/reading":
+		state, err := q.run(accounts, "reading", q.Now, name)
+		if err != nil {
+			return err
+		}
+		if state != "ready" {
+			q.w.WriteHeader(http.StatusNoContent)
+			return nil
+		}
+		q.w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(q.w).Encode(q.challenge("visit", name, q.Now))
+	case "/visit":
+		stamp, err := q.verify(f.Get("ticket"), f.Get("proof"), "visit", name, q.Now)
+		if err != nil {
+			return err
+		}
+		balance, err := q.run(accounts, "visit", q.Now, name, stamp)
+		if err != nil {
+			return err
+		}
+		q.w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprint(q.w, balance)
+		return nil
+	case "/submit":
+		return q.submit(f, false)
+	case "/comment":
+		return q.comment(f)
+	case "/edit", "/delete":
+		return q.changeItem(path, f)
+	case "/replies/read":
+		return q.readReplies(f)
+	case "/vote":
+		return q.vote(f)
+	case "/pass":
+		if _, err := q.run(accounts, "pass", q.Now, name); err != nil {
+			return err
+		}
+		// No account input here, and no record of the pass until redemption.
+		pass := q.issue("pass", "", q.Now/86400*86400)
+		q.User.Balance -= 12
+		return q.render(200, &page{request: q, View: "pass", Title: "Anonymous pass", Secret: pass})
+	case "/send":
+		return q.transfer(f)
+	case "/subscribe":
+		sub, op := f.Get("sub"), f.Get("action")
+		if !communityName.MatchString(sub) || (op != "subscribe" && op != "unsubscribe") {
+			return bad("Invalid subscription.")
+		}
+		if _, err := q.run(communities, op, q.Now, name, sub); err != nil {
+			return err
+		}
+		return q.redirect("/s/" + sub)
+	case "/propose", "/back", "/withdraw":
+		return q.founding(path, f)
+	case "/review":
+		return q.decide(f)
+	}
+	return missing()
+}
+
+func validText(text string, max int) bool {
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > max {
+		return false
+	}
+	for _, r := range text {
+		if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' || unicode.Is(unicode.Bidi_Control, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// Links are rendered, never fetched. Deduplication ignores anchors, common
+// tracking parameters and host casing without changing the displayed URL.
+func linkKey(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 2048 || !validText(raw, 2048) || (u.Scheme != "https" && u.Scheme != "http") ||
+		u.User != nil || u.Hostname() == "" || strings.ContainsAny(raw, "\\ \t\r\n") || strings.Contains(u.Host, "%") {
+		return "", bad("Enter a full HTTP or HTTPS URL without credentials.")
+	}
+	u.Host = strings.ToLower(u.Host)
+	u.Fragment = ""
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	query := u.Query()
+	for k := range query {
+		if strings.HasPrefix(strings.ToLower(k), "utm_") || k == "fbclid" || k == "gclid" {
+			query.Del(k)
+		}
+	}
+	u.RawQuery = query.Encode()
+	u.ForceQuery = false
+	return digest(u.String()), nil
+}
+
+func storyTitle(f url.Values) (string, error) {
+	title := strings.TrimSpace(f.Get("title"))
+	if !validText(title, 140) || strings.ContainsAny(title, "\n\r\t") {
+		return "", bad("Use a single-line title up to 140 characters.")
+	}
+	return title, nil
+}
+
+func (q *request) submit(f url.Values, anonymous bool) error {
+	title, err := storyTitle(f)
+	if err != nil {
+		return err
+	}
+	it := &item{Sub: f.Get("sub"), content: content{
+		Title: title, URL: strings.TrimSpace(f.Get("url")), Text: strings.TrimSpace(f.Get("text"))}}
+	if it.Sub != "" && !communityName.MatchString(it.Sub) {
+		return bad("Invalid community.")
+	}
+	if (it.URL == "" && it.Text == "") || (it.Text != "" && !validText(it.Text, 5000)) {
+		return bad("Add a link or up to 5,000 characters of text.")
+	}
+	var duplicate, pass string
+	if it.URL != "" {
+		duplicate, err = linkKey(it.URL)
+		if err != nil {
+			return err
+		}
+	}
+	if anonymous {
+		raw := strings.TrimSpace(f.Get("pass"))
+		if _, ok := q.check(raw, "pass", "", q.Now, 30*86400); !ok {
+			return bad("Invalid or expired pass.")
+		}
+		pass = digest(raw)
+		it.Author = "ghost-" + digest(token())[:10]
+	}
+	if _, err := q.insert(it, q.viewer(), duplicate, pass, q.Now); err != nil {
+		return err
+	}
+	return q.redirect(it.Link())
+}
+
+func commentText(f url.Values) (string, error) {
+	text := strings.Trim(f.Get("text"), "\r\n")
+	if strings.TrimSpace(text) == "" || !validText(text, 4000) {
+		return "", bad("Use 1–4,000 characters for your comment.")
+	}
+	return text, nil
+}
+
+func (q *request) comment(f url.Values) error {
+	name := q.viewer()
+	root, err := parseID(f.Get("root"))
+	if err != nil {
+		return err
+	}
+	parent, err := parseID(f.Get("parent"))
+	if err != nil {
+		return err
+	}
+	text, err := commentText(f)
+	if err != nil {
+		return err
+	}
+	it := &item{Root: root, Parent: parent, content: content{Text: text}}
+	if _, err := q.insert(it, name, "", "", q.Now); err != nil {
+		return err
+	}
+	return q.redirect(it.Link())
+}
+
+func (q *request) unreadReplies() (int, error) {
+	return redis.Int(q.do("SCARD", q.prefix+"unread:"+q.viewer()))
+}
+
+// Acknowledge only IDs seen by this reader. A reply arriving while a
+// page is open must survive the acknowledgement, even in another tab.
+func (q *request) readReplies(f url.Values) error {
+	if len(f["id"]) > threadSize {
+		return bad("Too many replies.")
+	}
+	args := redis.Args{}.Add(q.prefix + "unread:" + q.viewer())
+	for _, raw := range f["id"] {
+		id, err := parseID(raw)
+		if err != nil {
+			return err
+		}
+		args = args.Add(id)
+	}
+	if len(args) > 1 {
+		if _, err := q.do("SREM", args...); err != nil {
+			return err
+		}
+	}
+	if next := f.Get("next"); next != "" {
+		return q.redirect(localPath(next))
+	}
+	n, err := q.unreadReplies()
+	if err != nil {
+		return err
+	}
+	q.w.Header().Set("Content-Type", "text/plain")
+	fmt.Fprint(q.w, n)
+	return nil
+}
+
+func (q *request) vote(f url.Values) error {
+	name := q.viewer()
+	id, err := parseID(f.Get("id"))
+	if err != nil {
+		return err
+	}
+	op := f.Get("action")
+	var result string
+	switch op {
+	case "down":
+		// With JavaScript off the first POST opens a confirmation page.
+		// It also protects readers using a form from before the price change.
+		if f.Get("cost") == "" {
+			it, err := q.get(id, name)
+			if err != nil {
+				return err
+			}
+			if it.Status != "live" {
+				return missing()
+			}
+			return q.render(200, &page{request: q, View: "downvote", Title: "Are you sure?",
+				Return: localPath(f.Get("next")), Target: it})
+		}
+		result, err = q.run(votes, op, q.Now, name, id, f.Get("cost"))
+	case "up", "undo", "save", "love", "fun", "insightful", "wtf":
+		result, err = q.run(votes, op, q.Now, name, id)
+	case "report":
+		// Old forms and browsers without dialog support take a full-page
+		// confirmation path. Opening it never records a report.
+		if f.Get("confirm") != "report" {
+			it, err := q.get(id, name)
+			if err != nil {
+				return err
+			}
+			if it.Status != "live" || it.Story() || it.Author == name {
+				return bad("You can only report another member’s comment.")
+			}
+			return q.render(200, &page{request: q, View: "report", Title: "Report comment",
+				Return: localPath(f.Get("next")), Target: it})
+		}
+		if !validReason(f.Get("reason")) {
+			return bad("Choose a reason for reporting this comment.")
+		}
+		result, err = q.run(moderate, op, q.Now, name, id, q.Reports, q.model != nil, f.Get("reason"), f.Get("version"))
+	default:
+		return bad("Unknown action.")
+	}
+	if err != nil {
+		return err
+	}
+	if q.r.Header.Get("X-Fragment") == "vote" {
+		it, err := q.get(id, name)
+		if err != nil {
+			return err
+		}
+		if it.Status != "live" {
+			return missing()
+		}
+		q.User, err = q.lookup(name)
+		if err != nil {
+			return err
+		}
+		p := &page{request: q, Return: localPath(f.Get("next")), Message: result}
+		q.w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		return q.pages.ExecuteTemplate(q.w, "vote-result", row{p, it})
+	}
+	return q.redirect(localPath(f.Get("next")))
+}
+
+func (q *request) transfer(f url.Values) error {
+	name := q.viewer()
+	if !q.User.Founder {
+		return missing()
+	}
+	if !q.User.accepts(strings.TrimSpace(f.Get("key"))) {
+		return bad("Incorrect access key.")
+	}
+	nonce := f.Get("nonce")
+	if _, ok := q.check(nonce, "transfer", name, q.Now, 900); !ok {
+		return bad("Transfer expired. Start again.")
+	}
+	to := strings.ToLower(strings.TrimSpace(f.Get("to")))
+	amount := number(f.Get("amount"))
+	if !username.MatchString(to) || amount < 2 || amount > 4096 {
+		return bad("Check the username and amount.")
+	}
+	net, err := q.run(accounts, "send", q.Now, name, to, amount, digest(nonce))
+	if err != nil {
+		return err
+	}
+	q.User.Balance -= amount
+	return q.render(200, &page{request: q, View: "message", Title: "Transfer sent",
+		Message: fmt.Sprintf("%s received %s streetcred. The fee was %d.", to, net, amount-number(net))})
+}

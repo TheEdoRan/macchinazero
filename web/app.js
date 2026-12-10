@@ -1,0 +1,318 @@
+'use strict';
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const theme = $('[data-theme-toggle]');
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  if (theme) theme.textContent = dark ? 'Light mode' : 'Dark mode';
+}
+try { setTheme(localStorage.getItem('theme') === 'dark'); } catch {}
+if (theme) {
+  theme.hidden = false;
+  theme.onclick = () => {
+    setTheme(document.documentElement.dataset.theme !== 'dark');
+    try { localStorage.setItem('theme', document.documentElement.dataset.theme); } catch {}
+  };
+}
+const signup = $('#confirm-signup');
+if (signup) {
+  const saved = signup.elements.saved;
+  const update = () => { $('button',signup).disabled = !saved.checked; };
+  saved.addEventListener('change',update);
+  update();
+}
+const back = $('[data-back]');
+if (back && history.length > 1) back.onclick = e => { e.preventDefault(); history.back(); };
+
+const copy = $('[data-copy]');
+if (copy) {
+  copy.hidden = false;
+  copy.onclick = async () => {
+    $('#secret').select();
+    try {
+      await navigator.clipboard.writeText($('#secret').value);
+      copy.textContent = 'Copied';
+    } catch { copy.textContent = 'Select and copy the key'; }
+  };
+}
+
+// Only direct replies already marked unread by the server are observed.
+// Loading a long discussion in a background tab must not clear its alerts.
+const inbox = $('#inbox');
+if (inbox) {
+  const visible = new Set();
+  let busy = false, timer;
+  async function syncReplies() {
+    if (busy || document.hidden) return;
+    busy = true;
+    const body = new URLSearchParams({csrf:inbox.dataset.csrf});
+    const seen = [...visible];
+    for (const el of seen) body.append('id',el.dataset.unread);
+    try {
+      const res = await fetch('/replies/read',{method:'POST',body});
+      if (!res.ok) return;
+      const count = Number(await res.text());
+      const label = count === 0 ? 'Replies' : count === 1 ? '1 unread reply' : count+' unread replies';
+      inbox.classList.toggle('unread',count > 0);
+      inbox.title = label;
+      inbox.setAttribute('aria-label',label);
+      for (const el of seen) {
+        visible.delete(el);
+        observer.unobserve(el);
+      }
+      if (visible.size) schedule();
+    } catch { /* The next refresh can safely retry the same IDs. */ }
+    finally { busy = false; }
+  }
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(syncReplies,750);
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) visible.add(entry.target);
+      else visible.delete(entry.target);
+    }
+    // Let quick scrolling settle before acknowledging the visible batch.
+    if (visible.size) schedule();
+  },{rootMargin:'-8px 0px'});
+  for (const el of document.querySelectorAll('[data-unread]')) observer.observe(el);
+  document.addEventListener('visibilitychange',() => {if (!document.hidden) schedule();});
+  window.addEventListener('pageshow',e => {if (e.persisted) schedule();});
+  setInterval(schedule,60000);
+}
+
+// Thread navigation uses a separate publication boundary in this browser.
+// Keep the previous boundary across view changes and pagination in this tab.
+function markReplies(bar) {
+  const {thread, latest, since} = bar.dataset;
+  const history = JSON.parse(localStorage.getItem('threads') || '{}');
+  const previous = history[thread] || 0;
+  const key = 'visit-' + thread;
+  const params = new URLSearchParams(location.search);
+  const changingView = params.has('show') || params.has('page') || params.has('focus');
+  const start = +since || (changingView && +sessionStorage.getItem(key)) || previous;
+  sessionStorage.setItem(key, start);
+  delete history[thread];
+  history[thread] = Math.max(previous,+latest);
+  const recent = Object.entries(history).sort((a,b) => b[1]-a[1]).slice(0,200);
+  localStorage.setItem('threads',JSON.stringify(Object.fromEntries(recent)));
+  if (!start) return;
+  const link = $('[data-since-link]');
+  link.href = location.pathname + '?show=new&since=' + start;
+  link.hidden = false;
+  const fresh = [...document.querySelectorAll('.comment')].filter(el => +el.dataset.seq > start);
+  if (!fresh.length || params.has('show')) return;
+  fresh.forEach(el => el.classList.add('new-reply'));
+  const jump = $('[data-jump]');
+  jump.hidden = false;
+  let index = 0;
+  jump.onclick = () => {
+    const next = fresh[index++ % fresh.length];
+    for (let parent = next.parentElement; parent; parent = parent.parentElement) {
+      if (parent.classList.contains('collapsed')) $('.fold',parent).click();
+    }
+    location.hash = next.id;
+    next.scrollIntoView({block:'center'});
+  };
+}
+const bar = $('[data-thread]');
+if (bar) {
+  try { markReplies(bar); } catch { /* Storage is optional. Newest always works. */ }
+}
+for (const button of document.querySelectorAll('.fold')) {
+  button.hidden = false;
+  button.onclick = () => {
+    const branch = button.closest('.comment');
+    const closed = branch.classList.toggle('collapsed');
+    button.setAttribute('aria-expanded',!closed);
+    button.setAttribute('aria-label',closed ? 'Expand branch' : 'Collapse branch');
+    button.textContent = closed ? '[+ ' + (branch.querySelectorAll('.comment').length+1) + ']' : '[−]';
+  };
+}
+
+let hideToast;
+function toast(message, undo) {
+  const box = $('#toast');
+  clearTimeout(hideToast);
+  box.replaceChildren(message);
+  if (undo) {
+    const button = document.createElement('button');
+    button.textContent = 'Undo';
+    button.onclick = () => undo.click();
+    box.append(button);
+  }
+  box.hidden = false;
+  hideToast = setTimeout(() => {box.hidden = true;},7000);
+}
+
+// Leave drafts intact if a vote spends the last credit. The next mining
+// reward or vote refund makes the same fields editable again.
+function showBalance(balance) {
+  $('[data-balance]').textContent = balance;
+  const locked = Number(balance) < 1;
+  for (const form of document.querySelectorAll('[data-composer]')) {
+    $('textarea',form).disabled = locked;
+    $('button',form).disabled = locked;
+    $('[data-locked]',form).hidden = !locked;
+    $('[data-hint]',form).hidden = locked;
+  }
+}
+
+// Native disclosures and submit buttons also work without this enhancement.
+document.addEventListener('toggle', e => {
+  const picker = e.target;
+  if (!picker.matches('.reaction-picker[open]')) return;
+  const room = picker.closest('.comment-controls').getBoundingClientRect().top;
+  picker.classList.toggle('below',room < $('.reaction-options',picker).offsetHeight + 8);
+},true);
+document.addEventListener('click', e => {
+  const picker = $('.reaction-picker[open]');
+  if (picker && !picker.contains(e.target)) picker.open = false;
+});
+document.addEventListener('keydown', e => {
+  const picker = $('.reaction-picker[open]');
+  if (!picker) return;
+  if (e.key === 'Escape') {
+    picker.open = false;
+    $('summary',picker).focus();
+  } else if (picker.contains(e.target) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    const buttons = [...picker.querySelectorAll('button')];
+    if (!buttons.length) return;
+    e.preventDefault();
+    const i = buttons.indexOf(e.target);
+    const next = e.key === 'ArrowRight' ? i+1 : (i < 0 ? buttons.length : i)-1;
+    buttons[(next+buttons.length)%buttons.length].focus();
+  }
+});
+
+function confirmAction(dialog, action) {
+  // Escape preserves the previous returnValue unless it is reset on open.
+  dialog.returnValue = 'cancel';
+  return new Promise(resolve => {
+    dialog.onclose = () => resolve(dialog.returnValue === action);
+    dialog.showModal();
+  });
+}
+
+// Server-rendered fragments keep scores, selected controls and balance in
+// sync without replacing an open composer, a selection or the scroll position.
+document.addEventListener('submit',async e => {
+  const form = e.target;
+  if (!form.matches('[data-inline]') || !e.submitter) return;
+  const button = e.submitter;
+  const down = button.value === 'down', report = button.value === 'report';
+  const dialog = down ? $('#downvote') : report ? $('#report') : null;
+  if ((down || report) && !dialog?.showModal) return;
+  e.preventDefault();
+  const body = new URLSearchParams(new FormData(form));
+  body.set('action',button.value);
+  const item = form.closest('article');
+  if (item.dataset.busy) return;
+  item.dataset.busy = '1';
+  try {
+    if (down) {
+      for (const label of dialog.querySelectorAll('[data-cost]')) label.textContent = button.dataset.cost;
+      if (!await confirmAction(dialog,'down')) return;
+      body.set('cost',button.dataset.cost);
+    }
+    if (report) {
+      const reason = $('select',dialog), send = $('button[value=report]',dialog);
+      reason.value = '';
+      send.disabled = true;
+      reason.onchange = () => { send.disabled = !reason.value; };
+      if (!await confirmAction(dialog,'report')) return;
+      body.set('confirm','report');
+      body.set('reason',reason.value);
+      body.set('version',button.dataset.version);
+    }
+    const res = await fetch('/vote',{method:'POST',body,headers:{'X-Fragment':'vote'}});
+    const doc = new DOMParser().parseFromString(await res.text(),'text/html');
+    if (!res.ok) return toast($('.notice',doc)?.textContent || 'Please try again.');
+    const data = $('[data-result]',doc);
+    if (!data) return location.reload();
+    const row = item.classList.contains('comment') ? $('.comment-row',item) : item;
+    $('.score',row).replaceWith($('.score',doc));
+    showBalance(data.dataset.balance);
+    const actions = $('.actions',row);
+    if (actions) {
+      const refocus = button.closest('.reaction-picker') && actions.contains(document.activeElement);
+      actions.replaceWith($('.actions',doc));
+      if (refocus) $('.reaction-picker summary',row)?.focus({preventScroll:true});
+    }
+    if (item.classList.contains('story')) {
+      $('.bookmark',item).closest('form').replaceWith($('.bookmark',doc).closest('form'));
+    }
+    const undo = $('.score [value=undo]',row);
+    if (button.value === 'up' || button.value === 'down') toast('Vote recorded · −'+data.dataset.paid+' streetcred',undo);
+    if (button.value === 'report') toast('Comment reported. Its score is unchanged.');
+    if (button.value === 'undo') toast('Vote undone');
+    if (button.value === 'save') toast(data.dataset.result === 'saved' ? 'Saved' : 'Bookmark removed');
+  } catch { toast('Connection interrupted. Reload to check your vote.'); }
+  finally { delete item.dataset.busy; }
+});
+
+function work(form,done,fail) {
+  const worker = new Worker('/static/proof.js');
+  const job = form.elements.ticket.dataset;
+  worker.onmessage = ({data}) => {
+    if (data.round && $('output',form)) $('output',form).textContent = 'Checking browser… ' + data.round + '/' + job.rounds;
+    if (data.proof) {
+      worker.terminate();
+      form.elements.proof.value = data.proof;
+      done();
+    }
+  };
+  worker.onerror = () => {worker.terminate();fail();};
+  worker.postMessage({...job});
+}
+
+const join = $('#join');
+if (join) join.onsubmit = e => {
+  e.preventDefault();
+  $('button',join).disabled = true;
+  $('output',join).textContent = 'Checking browser…';
+  work(join,() => join.submit(),() => {
+    $('button',join).disabled = false;
+    $('output',join).textContent = 'Puzzle failed. Reload the page and try again.';
+  });
+};
+// Send no page identifiers or reading history. Long idle gaps do not count.
+const visit = $('#visit');
+if (visit) {
+  // An inline vote can bring the balance back below the limit without a reload.
+  const limit = Number(visit.dataset.limit) - Number(visit.dataset.held || 0);
+  let activity = Date.now(), busy = false;
+  for (const event of ['pointerdown','keydown','scroll','visibilitychange']) {
+    document.addEventListener(event,() => {activity = Date.now();},{passive:true});
+  }
+  async function pulse() {
+    if (busy || document.hidden || Date.now()-activity > 90000) return;
+    if (+$('[data-balance]').textContent >= limit) return;
+    busy = true;
+    const finish = () => {busy = false;};
+    try {
+      const body = new URLSearchParams({csrf:visit.elements.csrf.value});
+      const res = await fetch('/reading',{method:'POST',body});
+      if (res.status !== 200 || document.hidden) return finish();
+      const challenge = await res.json();
+      const ticket = visit.elements.ticket;
+      ticket.value = challenge.Ticket;
+      Object.assign(ticket.dataset,{seed:challenge.Seed,bits:challenge.Bits,rounds:challenge.Rounds});
+      work(visit,async () => {
+        try {
+          const body = new URLSearchParams(new FormData(visit));
+          const credit = await fetch('/visit',{method:'POST',body});
+          if (credit.ok) {
+            const balance = await credit.text();
+            showBalance(balance);
+            if (balance === '1') toast('You earned 1 streetcred. You can now post a comment.');
+          }
+        } catch { /* No retry of an ambiguous payment. */ }
+        finally { finish(); }
+      },finish);
+    } catch { finish(); }
+  }
+  pulse();
+  setInterval(pulse,30000);
+}

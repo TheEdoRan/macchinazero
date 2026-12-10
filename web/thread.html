@@ -1,0 +1,137 @@
+{{define "thread"}}
+<section class="lead">
+  {{template "story" (row . .Story)}}
+  {{if .Story.Text}}<div class="body">{{body .Story.Text}}</div>{{end}}
+  {{if .Closed}}<p>This discussion is closed.</p>
+  {{else if .User}}{{template "compose" (row . .Story)}}
+  {{else}}<div class="stack composer"><textarea aria-label="Comment" rows="3" disabled placeholder="Log in to comment"></textarea>
+    <a href="/login?next={{.Return}}">Log in to comment</a></div>{{end}}
+</section>
+<div class="bar thread-tabs" data-thread="{{.Story.ID}}" data-latest="{{.Latest}}" data-since="{{.Since}}">
+  <h1>{{.Story.Count}} {{if eq .Story.Count 1}}comment{{else}}comments{{end}}</h1>
+  <a href="{{.Path}}" {{if not .Mode}}aria-current="page"{{end}}>Thread</a>
+  <a href="{{.Path}}?show=new" {{if and .Mode (not .Since)}}aria-current="page"{{end}}>Newest</a>
+  <a data-since-link {{if .Since}}aria-current="page"{{else}}hidden{{end}} href="{{.Path}}?show=new&amp;since={{.Since}}">Since last visit</a>
+  <button type="button" class="link" data-jump hidden>Next new ↓</button>
+</div>
+<section class="comments">
+{{range .Items}}{{template "comment" (row $ .)}}{{else}}
+  <p class="empty">{{if .Since}}No new replies since your last visit. <a href="{{.Path}}?show=new">See the latest</a>{{else}}No comments yet.{{end}}</p>
+{{end}}
+</section>
+{{template "pager" .}}
+{{end}}
+
+{{define "comment"}}
+<article class="comment" id="c{{.Item.ID}}" data-seq="{{.Item.Seq}}">
+  {{if eq .Item.Status "deleted"}}
+  <div class="tombstone">[deleted by user]</div>
+  {{else if ne .Item.Status "live"}}
+  <div class="tombstone">Comment hidden by a moderator</div>
+  {{else}}
+  {{if .Item.Source}}
+    {{if eq .Item.Source.Status "deleted"}}<span class="source">↳ [deleted by user]</span>
+    {{else if ne .Item.Source.Status "live"}}<span class="source">Parent comment hidden</span>
+    {{else if .Story}}
+      <a class="source" href="{{.Item.Source.Link}}">↳ {{.Item.Source.Author}} · {{if .Item.Source.Title}}{{.Item.Source.Title}}{{else}}{{preview .Item.Source.Text}}{{end}}</a>
+    {{else}}<a class="source" href="{{.Item.Source.Link}}">{{.Item.Source.Title}}</a>{{end}}
+  {{end}}
+  <div class="comment-row">
+    {{template "score" .}}
+    <div class="comment-content">
+      <div class="meta">
+        {{template "author" .Item}}
+        {{if and .Item.Unread (eq .Path "/replies")}}<span class="unread-label">NEW</span>{{end}}
+        <a href="{{.Item.Link}}" title="{{date .Item.Time}}">{{age .Now .Item.Time}}</a>
+        {{if and .Story (eq .Item.Author .Story.Author)}}<span class="tag">OP</span>{{end}}
+        {{if ne .Item.Parent .Item.Root}}<a href="/item/{{.Item.Root}}?focus={{.Item.Parent}}#c{{.Item.Parent}}">parent</a>{{end}}
+        {{if .Item.Next}}<a href="#c{{.Item.Next}}">next branch ↓</a>{{end}}
+        {{template "author-actions" .}}
+        {{if and .User .User.Mod}}<a class="mod-link" href="/review?id={{.Item.ID}}">Hide</a>{{end}}
+        {{if .Mode}}<a href="{{.Item.Link}}">context</a>{{end}}
+        {{if .Story}}<button type="button" class="fold link" hidden aria-expanded="true" aria-label="Collapse branch">[−]</button>{{end}}
+      </div>
+      <div class="body"{{if .Item.Unread}} data-unread="{{.Item.ID}}"{{end}}>{{body .Item.Text}}</div>
+      {{if eq .Path "/review"}}
+      <form method="post" action="/review" class="inline check">
+        {{template "csrf" .}}<input type="hidden" name="id" value="{{.Item.ID}}">
+        <strong>{{.Item.Reports}} reports</strong>{{range .Item.ReportCounts}}<span>{{.}}</span>{{end}}{{if .Item.Review}}<span>Model · {{.Item.Review}}</span>{{end}}
+        <button name="decision" value="keep">Keep</button>
+        <a href="/review?id={{.Item.ID}}">Hide comment…</a>
+      </form>
+      {{end}}
+      <div class="comment-controls">
+        {{template "actions" .}}
+        {{if not .Closed}}
+          {{if .User}}<details class="composer"><summary>Reply {{template "comment-price"}}</summary>{{template "compose" .}}</details>
+          {{else}}<a class="reply" href="/login?next={{.Item.Link}}">Reply {{template "comment-price"}}</a>{{end}}
+        {{end}}
+      </div>
+    </div>
+  </div>
+  {{end}}
+  {{if .Item.Children}}<div class="branch">
+    {{range .Item.Children}}{{template "comment" (row $.Page .)}}{{end}}
+  </div>{{end}}
+</article>
+{{end}}
+
+{{define "comment-price"}}for 1 {{template "coin"}}{{end}}
+
+{{define "compose"}}
+<form method="post" action="/comment" class="stack composer" data-composer>
+  {{template "csrf" .}}<input type="hidden" name="root" value="{{.Item.Root}}"><input type="hidden" name="parent" value="{{.Item.ID}}">
+  <textarea name="text" aria-label="Comment" rows="3" maxlength="4000" required {{if lt .User.Balance 1}}disabled{{end}} placeholder="Add to the discussion…"></textarea>
+  <small data-locked {{if ge .User.Balance 1}}hidden{{end}}>You need 1 streetcred to comment. Keep reading to earn it.</small>
+  <small data-hint {{if lt .User.Balance 1}}hidden{{end}}>Use &gt; to quote or indent code with four spaces.</small>
+  <button {{if lt .User.Balance 1}}disabled{{end}}>Post comment {{template "comment-price"}}</button>
+</form>
+{{end}}
+
+{{define "actions"}}
+<div class="actions">
+{{if and .User (ne .User.Name .Item.Author)}}
+  <form method="post" action="/vote" data-inline>
+    {{template "vote-fields" .}}
+    {{template "reactions" .}}
+    {{if .Item.Reported}}<span>Reported</span>{{else}}<button name="action" value="report" data-version="{{.Item.Version}}" aria-haspopup="dialog" title="Choose a reason to report this comment">Report</button>{{end}}
+  </form>
+{{else}}
+  {{template "reactions" .}}
+{{end}}
+{{template "bookmark" .}}
+</div>
+{{end}}
+
+{{define "reaction-icon"}}
+<svg class="reaction-icon" aria-hidden="true" viewBox="0 0 16 16"><use href="/static/reactions.svg#{{.Name}}"></use></svg>
+{{end}}
+
+{{define "reactions"}}
+{{$can := .CanReact}}{{$total := .Item.ReactionCount}}{{$selected := .Item.SelectedReaction}}
+{{if or $can $total}}
+<details class="reaction-picker" name="reactions">
+  <summary {{if $selected.Name}}class="selected" data-tip="{{$selected.Label}}"{{else if $can}}data-tip="React for free"{{else}}data-tip="View reactions"{{end}}
+    aria-label="{{if $can}}React{{else}}Reactions{{end}} · {{$total}}{{if $selected.Name}} · You chose {{$selected.Label}}{{end}}">
+    {{if $selected.Name}}{{template "reaction-icon" $selected}}
+    {{else}}{{icon "react"}}{{end}}
+    {{if $can}}<span>React</span>{{end}}{{if $total}}<b>{{$total}}</b>{{end}}
+  </summary>
+  <div class="reaction-options" role="group" aria-label="Comment reactions">
+    {{range .Item.Reactions}}
+      {{if $can}}
+        <button name="action" value="{{.Name}}" aria-pressed="{{eq $selected.Name .Name}}" title="{{if eq $selected.Name .Name}}Remove {{end}}{{.Label}}">
+          {{template "reaction-option" .}}
+        </button>
+      {{else}}
+        <span>{{template "reaction-option" .}}</span>
+      {{end}}
+    {{end}}
+  </div>
+</details>
+{{end}}
+{{end}}
+
+{{define "reaction-option"}}
+  {{template "reaction-icon" .}}<span>{{.Label}}</span>{{if .Count}}<b>{{.Count}}</b>{{end}}
+{{end}}

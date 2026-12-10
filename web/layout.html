@@ -1,0 +1,136 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Macchina Zero</title>
+<link rel="icon" href="/static/computer.svg">
+<link rel="stylesheet" href="/static/site.css?v=8">
+<script src="/static/app.js?v=7" defer></script>
+</head>
+<body>
+{{if .Signup}}
+  {{template "save-key" .}}
+{{else}}
+<a href="#main" class="skip">Skip to content</a>
+<div class="shell">
+<header>
+  <a class="mast" href="/" aria-label="Macchina Zero home">
+    <img class="computer" src="/static/computer.svg" width="52" height="46" alt="">
+    <span><img class="brand" src="/static/logo.svg" width="258" height="27" alt="Macchina Zero">
+      <small>News &amp; discussion from Italy<span class="cursor"></span></small>
+    </span>
+  </a>
+  <nav aria-label="Main">
+    <div class="tabs">
+      <a href="/" {{if or (eq .Path "/") (eq .Path "/following") .Sub}}aria-current="page"{{end}}>Top</a>
+      <a href="/new" {{if eq .Path "/new"}}aria-current="page"{{end}}>New</a>
+      <a href="/comments" {{if eq .Path "/comments"}}aria-current="page"{{end}}>Comments</a>
+      <a href="/communities" {{if or (eq .Path "/communities") .Proposal}}aria-current="page"{{end}}>Communities</a>
+    </div>
+    <div class="tools">
+      <a class="search" href="/search" aria-label="Search stories" title="Search">{{icon "search"}}</a>
+      <a class="submit" title="Submit a story" href="/submit{{if .Sub}}?sub={{.Sub}}{{end}}">{{icon "plus"}} Submit</a>
+      {{if .User}}
+        {{$inbox := "Replies"}}
+        {{if eq .UnreadReplies 1}}{{$inbox = "1 unread reply"}}
+        {{else if .UnreadReplies}}{{$inbox = printf "%d unread replies" .UnreadReplies}}{{end}}
+        <a id="inbox" href="/replies" data-csrf="{{.CSRF}}" {{if .UnreadReplies}}class="unread"{{end}} title="{{$inbox}}" aria-label="{{$inbox}}">{{icon "mail"}}</a>
+        <a class="login" href="/account">{{avatar .User.Name}} <span>{{.User.Name}}</span>
+          <b class="balance" aria-live="polite" aria-atomic="true"><span data-balance>{{.User.Balance}}</span> {{template "coin"}}</b>
+        </a>
+      {{else}}
+        <a class="login" href="/login">Log in</a>
+      {{end}}
+    </div>
+  </nav>
+</header>
+<main id="main">
+{{if and .ShowWelcome .User}}<div class="fresh">{{template "welcome" .}}</div>{{end}}
+{{if eq .View "feed"}}{{template "feed" .}}
+{{else if eq .View "thread"}}{{template "thread" .}}
+{{else}}<section class="panel">
+  <h1>{{.Title}}</h1>
+  {{if eq .View "error"}}<p class="notice">{{.Message}}</p><p><a href="/" data-back>Go back</a></p>
+  {{else if eq .View "message"}}<p>{{.Message}}</p><a href="/">Back to Top</a>
+  {{else if eq .View "about"}}{{template "about" .}}
+  {{else if eq .View "report"}}
+    <p>{{preview .Target.Text}}</p>
+    <form method="post" action="/vote">
+      {{template "vote-fields" (row . .Target)}}
+      <input type="hidden" name="version" value="{{.Target.Version}}">
+      <input type="hidden" name="action" value="report">
+      {{template "reason-picker" .}}
+      <div class="inline"><a href="{{.Return}}">Cancel</a><button name="confirm" value="report">Send report</button></div>
+    </form>
+  {{else if eq .View "downvote"}}
+    <p><strong>{{if .Target.Story}}{{.Target.Title}}{{else}}{{preview .Target.Text}}{{end}}</strong></p>
+    {{template "downvote-copy" .Target.DownvoteCost}}
+    <form method="post" action="/vote" class="inline">
+      {{template "vote-fields" (row . .Target)}}
+      <input type="hidden" name="action" value="down">
+      <a href="{{.Return}}" autofocus>Cancel</a>
+      <button name="cost" value="{{.Target.DownvoteCost}}">Downvote · {{.Target.DownvoteCost}}</button>
+    </form>
+  {{else if .Proposal}}{{template "community" .}}
+  {{else if eq .View "communities"}}{{template "communities" .}}
+  {{else if eq .View "submit"}}{{template "submit" .}}
+  {{else if or (eq .View "recover") (eq .View "link")}}{{template "recovery" .}}
+  {{else if or (eq .View "edit") (eq .View "delete")}}{{template "author-form" .}}
+  {{else if eq .View "moderate"}}{{template "moderate" .}}
+  {{else if eq .View "account"}}{{template "account" .}}
+  {{else if or (eq .View "key") (eq .View "pass")}}{{template "secret" .}}
+  {{else}}{{template "access" .}}{{end}}
+</section>{{end}}
+</main>
+<footer>
+  <a href="/about">About &amp; streetcred</a>
+  {{if .User}}<a href="/saved">Saved</a> <a href="/replies">Replies</a> {{if .User.Mod}}<a href="/review">To check</a>{{end}}{{end}}
+  <button type="button" data-theme-toggle hidden>Dark mode</button>
+  <a class="to-top" href="#">Back to top ↑</a>
+</footer>
+</div>
+{{if and .User (or (eq .View "feed") (eq .View "thread"))}}
+<dialog id="downvote" class="panel" aria-labelledby="confirm-title" aria-describedby="downvote-reason downvote-price">
+  <h2 id="confirm-title">Are you sure?</h2>
+  {{template "downvote-copy" ""}}
+  <form method="dialog" class="inline">
+    <button value="cancel" autofocus>Cancel</button>
+    <button value="down">Downvote · <span data-cost></span></button>
+  </form>
+</dialog>
+<dialog id="report" class="panel" aria-labelledby="report-title">
+  <h2 id="report-title">Report comment</h2>
+  <form method="dialog">
+    {{template "reason-picker" .}}
+    <div class="inline">
+      <button value="cancel" formnovalidate autofocus>Cancel</button>
+      <button value="report" disabled>Send report</button>
+    </div>
+  </form>
+</dialog>
+<form hidden id="visit" data-limit="100" data-held="{{.User.Held}}" method="post" action="/visit">{{template "csrf" .}}<input type="hidden" name="ticket"><input type="hidden" name="proof"></form>
+{{end}}
+<div id="toast" role="status" hidden></div>
+{{end}}
+</body></html>{{end}}
+
+{{define "reason-picker"}}
+  <p>Reports help moderators check comments. They don’t affect the score.</p>
+  <label>Reason
+    <select name="reason" required>
+      <option value="" selected disabled>Choose a reason…</option>
+      {{range .ReportReasons}}<option value="{{.Code}}">{{.Label}}</option>{{end}}
+    </select>
+  </label>
+{{end}}
+
+{{define "downvote-copy"}}
+  <p id="downvote-reason">Downvote spam, misleading claims or off-topic contributions. If you simply disagree, consider replying instead.</p>
+  <p id="downvote-price">This costs <strong><span data-cost>{{.}}</span> streetcred</strong> and lowers the score by 1. Undo within 60 seconds for a full refund.</p>
+{{end}}
+
+{{define "coin"}}<img class="coin" src="/static/coin.svg" width="16" height="16" alt="streetcred" title="Streetcred">{{end}}
+{{define "csrf"}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{end}}
+{{define "proof"}}{{template "csrf" .}}<input type="hidden" name="ticket" value="{{.Work.Ticket}}" data-seed="{{.Work.Seed}}" data-bits="{{.Work.Bits}}" data-rounds="{{.Work.Rounds}}"><input type="hidden" name="proof">{{end}}
+{{define "pager"}}{{if or .Next .Prev}}<div class="pager">{{if .Prev}}<a href="{{.Prev}}">← Previous</a>{{end}}{{if .Next}}<a href="{{.Next}}">More →</a>{{end}}</div>{{end}}{{end}}

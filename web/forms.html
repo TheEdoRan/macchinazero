@@ -1,0 +1,264 @@
+{{define "access"}}
+{{if eq .View "join"}}
+  <p>Pick a username. You’ll get a private access key. There’s no email. {{if .BotName}}You can link Telegram later for recovery.{{else}}Keep the key safe. It’s your only way back in.{{end}}</p>
+  <form id="join" method="post" action="/join" class="stack">
+    {{template "proof" .}}
+    <label>Username<input name="name" autocomplete="username" minlength="3" maxlength="16" required pattern="[a-zA-Z][a-zA-Z0-9_]{2,15}"></label>
+    <small>3–16 letters, numbers or underscores. Start with a letter.</small>
+    <p>{{if .ShowWelcome}}The first 1,000 members receive <strong>42 streetcred</strong> as a welcome gift from our earliest users.{{else}}You start with 0 streetcred.{{end}} You can <a href="/about#streetcred">earn streetcred by reading</a> right away. Your browser solves a signup puzzle to slow down bots.</p>
+    <button>Get access key</button>
+    <output aria-live="polite"></output>
+    <noscript>Signup requires JavaScript to solve the puzzle.</noscript>
+  </form>
+  <a href="/login">Already a member? Log in</a>
+{{else}}
+  <form method="post" action="/login" class="stack">
+    {{template "csrf" .}}<input type="hidden" name="next" value="{{.Return}}">
+    <label>Username<input name="name" autocomplete="username" maxlength="16" required></label>
+    <label>Access key<input name="key" type="password" autocomplete="current-password" maxlength="64" required></label>
+    <button>Log in</button>
+  </form>
+  <div class="inline"><a href="/join">Create an account</a>{{if .BotName}}<a href="/recover">Recover via Telegram</a>{{end}}</div>
+{{end}}
+{{end}}
+
+{{define "save-key"}}
+<main class="key-screen panel">
+  <img src="/static/computer.svg" width="48" height="42" alt="">
+  <h1>Save your access key</h1>
+  <p>You’ll need this key to log in as <strong>{{.Signup.Name}}</strong>. Save it in your password manager. We can’t show it again.</p>
+  <div class="key-copy">
+    <textarea id="secret" aria-label="Access key" readonly rows="2" spellcheck="false" autocomplete="off">{{.Signup.Key}}</textarea>
+    <button type="button" class="secondary" hidden data-copy>Copy key</button>
+  </div>
+  <form id="confirm-signup" method="post" action="/join/confirm" autocomplete="off">
+    {{template "csrf" .}}<input type="hidden" name="confirmation" value="{{.Signup.Confirmation}}">
+    <label><input type="checkbox" name="saved" value="yes" required> I’ve saved my access key</label>
+    <button>Continue</button>
+  </form>
+  <small>Confirm within 15 minutes to create your account.</small>
+</main>
+{{end}}
+
+{{define "secret"}}
+  {{if eq .View "key"}}
+    <p>Welcome, <strong>{{.User.Name}}</strong>. Save your username and key in a password manager. This is the only time you’ll see this key. The original key can’t be recovered.</p>
+    {{if and .BotName (not .User.Linked)}}<p><a href="/account">Set up Telegram recovery</a> to replace a lost key.</p>{{end}}
+  {{else}}
+    <p>Keep this single-use pass safe. Redeem it within 30 calendar days (UTC), even while logged out. To reduce timing clues, wait before posting.</p>
+  {{end}}
+  <div class="stack"><input id="secret" readonly aria-label="Secret" value="{{.Secret}}" autocomplete="off"><button type="button" hidden data-copy>Copy</button></div>
+  {{if eq .View "key"}}<a href="/">Start reading →</a>{{else}}<a href="/anonymous">Redeem a pass →</a>{{end}}
+{{end}}
+
+{{define "welcome"}}<span>Our first users welcome you to Macchina Zero with a gift of <strong>42 streetcred</strong>. <a href="/about#streetcred">How streetcred works</a></span>{{end}}
+
+{{define "account"}}
+  <div class="identity">{{template "account-name" .}} · <strong>{{.User.Balance}} streetcred</strong></div>
+  {{if .User.Held}}<p>Another {{.User.Held}} streetcred is held for <a href="/communities">community proposals</a>. It counts toward your earning limits.</p>{{end}}
+  {{if .User.Welcome}}<p>You received a one-time welcome gift of 42 streetcred from our first users.</p>{{end}}
+  <p class="inline"><a href="/saved">Saved</a> <a href="/replies">Replies</a> <a href="/activity">Your posts</a>{{if .User.Mod}} <a href="/review">To check</a>{{end}}</p>
+  <p>Your balance is private. <a href="/about#streetcred">How streetcred works</a></p>
+  {{if eq .User.Balance 0}}<p>Read stories and discussions to mine streetcred. After ten minutes of active reading your browser can earn 1 streetcred with a proof of work. That’s enough for a comment.</p>{{end}}
+  {{if .User.Founder}}
+  <details><summary>Send streetcred</summary>
+    <form method="post" action="/send" class="stack">
+      {{template "csrf" .}}<input type="hidden" name="nonce" value="{{.Secret}}">
+      <label>Recipient<input name="to" maxlength="16" required></label>
+      <label>Amount including fee<input name="amount" type="number" min="2" max="{{.User.Balance}}" required></label>
+      <small>The recipient gets the amount minus 10%, rounded down. Transfers are final.</small>
+      <label>Confirm with your access key<input type="password" name="key" required autocomplete="current-password"></label>
+      <button>Send streetcred</button>
+    </form>
+  </details>
+  {{end}}
+  {{if .User.Linked}}
+    <details><summary>Telegram recovery · linked</summary>
+      <p>If you lose your key, send /recover in your linked private chat. Disconnecting removes that option.</p>
+      <form class="stack" method="post" action="/telegram/unlink">
+        {{template "csrf" .}}<label>Current access key<input name="key" type="password" autocomplete="current-password" required></label>
+        <button>Disconnect Telegram</button>
+      </form>
+    </details>
+  {{else if .BotName}}
+    <details><summary>Set up Telegram recovery</summary>
+      <p>Optional. Anyone with access to the linked private chat could replace your key. We keep a keyed hash of the chat ID. We never need a phone number or Telegram username.</p>
+      <form class="stack" method="post" action="/telegram/link">{{template "csrf" .}}<button>Link Telegram</button></form>
+    </details>
+  {{end}}
+  <details><summary>Replace access key</summary>
+    <p>This signs out every other session. Save the new key when it appears. {{if .User.Linked}}Telegram recovery stays linked. Disconnect it first if you don’t recognize it.{{end}}</p>
+    <form method="post" action="/rotate" class="stack">
+      {{template "csrf" .}}<label>Current access key<input name="key" type="password" autocomplete="current-password" required></label>
+      <button>Replace key and sign out other devices</button>
+    </form>
+  </details>
+  <form method="post" action="/logout">{{template "csrf" .}}<button class="secondary">Log out</button></form>
+{{end}}
+{{define "account-name"}}<a class="author" href="/u/{{.User.Name}}">{{avatar .User.Name}} {{.User.Name}}</a>{{end}}
+
+{{define "submit"}}
+{{if eq .Path "/submit"}}
+  <p>Share a link or start a discussion. Stories appear immediately. Check for <a href="/search">earlier submissions</a> first.</p>
+  <details><summary>Post anonymously</summary>
+    <p>A pass costs 12 streetcred. Buying and redeeming are separate. We store a random name with the story and no account link. Votes won’t earn you streetcred. Timing, network records or your writing could still identify you.</p>
+    <form class="inline" method="post" action="/pass">{{template "csrf" .}}<button>Buy a pass · 12</button><a href="/anonymous">Use an existing pass</a></form>
+  </details>
+{{else}}
+  <p>You’ll get a random byline. Your account is not attached to the story, and votes earn no streetcred. Your story will appear immediately.</p>
+{{end}}
+<form method="post" action="{{.Path}}" class="stack">
+  {{template "csrf" .}}
+  {{if eq .Path "/anonymous"}}<label>Single-use pass<input name="pass" autocomplete="off" required></label>{{end}}
+  <label>Title<input name="title" maxlength="140" required></label>
+  <label>URL <small>optional for text posts</small><input type="url" name="url" placeholder="https://" maxlength="2048"></label>
+  <label>Text<textarea name="text" rows="6" maxlength="5000"></textarea></label>
+  <label>Community<select name="sub"><option value="">General</option>{{range .Subs}}<option value="{{.}}" {{if eq $.Sub .}}selected{{end}}>#{{.}}</option>{{end}}</select></label>
+  {{if eq .Path "/anonymous"}}<button>Redeem pass and submit</button>{{else}}<button>Submit · 4 streetcred</button>{{end}}
+</form>
+{{end}}
+
+{{define "about"}}
+  <p>Macchina Zero is a place for Italy’s hacker community to share technical work and discuss it in depth. Link to original sources, explain what you learned, and argue the point without attacking the person.</p>
+  <section class="guide">
+    <h2 id="streetcred">Streetcred</h2>
+    <p>Streetcred is your private balance for posting, voting and opening communities. You can earn and spend it from the moment you join. There’s no waiting period or minimum number of posts.</p>
+    <p>The first 1,000 members receive a one-time gift of <strong>42 streetcred</strong> from our earliest users. Everyone who joins after that starts at zero and can earn their first credit by reading.</p>
+    <h3 id="mining">Earning by reading</h3>
+    <p>Log in and read a feed or a discussion. After <strong>10 minutes of active reading</strong>, your browser automatically solves a small proof-of-work puzzle to earn 1 streetcred. The signup puzzle is separate.</p>
+    <p>Time adds up across visits. For example, five minutes in the morning and five in the afternoon can earn you a credit. The browser checks in every 30 seconds. Hidden tabs and long idle periods don’t count. Opening more tabs won’t speed things up.</p>
+    <p>Mining pauses at a <strong>balance of 100</strong>. Spend some streetcred to start mining again. This is a balance limit, so there’s no midnight reset.</p>
+    <p>After each reward, the wait for the next one depends on how long it’s been since you last posted a story, commented or voted. If you haven’t done any of those yet, the clock starts at signup.</p>
+    <table>
+      <thead><tr><th>Days since participating</th><th>Minimum time to next reward</th></tr></thead>
+      <tbody>
+        <tr><td>Less than 1 day</td><td>10 minutes</td></tr>
+        <tr><td>1 day</td><td>20 minutes</td></tr>
+        <tr><td>2 days</td><td>40 minutes</td></tr>
+        <tr><td>3 days</td><td>1 hour 20 minutes</td></tr>
+        <tr><td>4 days</td><td>2 hours 40 minutes</td></tr>
+        <tr><td>5 days</td><td>5 hours 20 minutes</td></tr>
+        <tr><td>6 days</td><td>10 hours 40 minutes</td></tr>
+        <tr><td>7 days or more</td><td>21 hours 20 minutes</td></tr>
+      </tbody>
+    </table>
+    <p>The wait can pass while you’re away. You still need ten minutes of active reading for each reward. Posting or voting resets the inactivity clock for future rewards.</p>
+    <h3>Spending streetcred</h3>
+    <table>
+      <thead><tr><th>Action</th><th>Streetcred</th></tr></thead>
+      <tbody>
+        <tr><td>Comment or reply</td><td>1</td></tr>
+        <tr><td>Submit a story</td><td>4</td></tr>
+        <tr><td>Upvote a story or comment</td><td>2</td></tr>
+        <tr><td>Downvote a comment</td><td>2</td></tr>
+        <tr><td>Downvote a story</td><td>3</td></tr>
+        <tr><td>Propose or back a community</td><td>8</td></tr>
+        <tr><td>Buy an anonymous posting pass</td><td>12</td></tr>
+        <tr><td>React, report, save or subscribe</td><td>Free</td></tr>
+      </tbody>
+    </table>
+    <h3>Votes and rewards</h3>
+    <p>Undo a vote within 60 seconds for a refund. Wait two minutes to repeat a refunded vote. Downvotes lower the score without taking streetcred from the author.</p>
+    <p>An upvote can pay the author 1 after the undo window. Each voter can reward the same author twice a day. A story can earn back up to 4. Anonymous posts never earn credit.</p>
+    <p>Regular earnings stop at 255 streetcred. A one-time grant can put you above that limit. Site founders can transfer streetcred for a 10% fee rounded up.</p>
+    <p>Use React on someone else’s comment to choose Love, Fun, Insightful or WTF. Pick another to switch, or the same one to remove it. Reactions are free and don’t affect ranking.</p>
+    <h2>Posting and moderation</h2>
+    <p>Stories and comments appear as soon as you post them. Members can post up to 4 stories and 60 comments per UTC day. Leave 10 minutes between stories and 30 seconds between comments. You can buy one anonymous pass per week.</p>
+    <p>For 24 hours after posting, you can edit a story’s title or a comment. You can also delete a story during that time if it has never received a comment. Anonymous stories aren’t linked to an account, so these controls are unavailable.</p>
+    <p>You can delete a comment at any time. Your name and text disappear, and replies stay under <strong>[deleted by user]</strong>. Deleting a post or comment doesn’t refund streetcred.</p>
+    <h3><a href="/communities">Community proposals</a></h3>
+    {{template "founding-rules" .Required}}
+    <p>Streetcred held for a proposal counts toward your mining and earning limits. Your balance shows what you can spend.</p>
+    <p>Choose a reason and select Send report to flag a comment. Cancel sends nothing. Reporting is free and doesn’t change the score. Reports from {{.Reports}} different members put a comment on the moderators’ list. A moderator can hide it while keeping replies visible, remove a story and its discussion, or merge duplicate discussions.</p>
+    <h2>Reading</h2>
+    <p>Top ranks stories by age and net votes. New shows every published story in order. Discussions close after 14 days. Use Newest to read replies across branches. Since last visit remembers a position in this browser only.</p>
+    <p>The envelope turns orange for unread replies to your comments. Opening a thread leaves offscreen replies unread. The Replies page also includes responses to your stories.</p>
+  </section>
+{{end}}
+
+{{define "recovery"}}
+  {{if eq .View "link"}}
+    <p>Open <a href="https://t.me/{{.BotName}}?start={{.Secret}}" target="_blank" rel="noopener noreferrer">@{{.BotName}} in Telegram</a> and press Start within ten minutes. Return to this page to confirm. Don’t forward the link or the code.</p>
+    <form class="stack" method="post" action="/telegram/confirm">
+      {{template "csrf" .}}{{template "otp" .}}
+      <label>Current access key<input name="key" type="password" autocomplete="current-password" required></label>
+      <button>Confirm Telegram link</button>
+    </form>
+  {{else}}
+    <p>From the private Telegram account you linked, send <strong>/recover</strong> to <a href="https://t.me/{{.BotName}}?start=recover" target="_blank" rel="noopener noreferrer">@{{.BotName}}</a>. Your new key will sign out all existing sessions.</p>
+    <form class="stack" method="post" action="/recover">
+      {{template "csrf" .}}
+      <label>Macchina Zero username<input name="name" autocomplete="username" maxlength="16" required></label>
+      {{template "otp" .}}
+      <button>Replace lost key</button>
+    </form>
+  {{end}}
+{{end}}
+{{define "otp"}}<label>Telegram code<input name="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required></label><small>Eight digits. The code expires in five minutes.</small>{{end}}
+
+{{define "author-form"}}
+  <form method="post" action="{{.Path}}" class="stack">
+    {{template "csrf" .}}<input type="hidden" name="id" value="{{.Target.ID}}">
+    <input type="hidden" name="version" value="{{.Target.Version}}">
+    {{if eq .View "edit"}}
+      {{if .Target.Story}}
+        <label>Title<input name="title" value="{{.Target.Title}}" maxlength="140" required></label>
+        {{if .Target.URL}}<small>{{.Target.URL}}</small>{{end}}
+      {{else}}
+        <label>Comment<textarea name="text" rows="8" maxlength="4000" required>{{.Target.Text}}</textarea></label>
+      {{end}}
+      <small>You can edit for 24 hours after posting. Changes are marked as edited.</small>
+      <div class="inline"><button>Save changes</button><a href="{{.Target.Link}}">Cancel</a></div>
+    {{else}}
+      {{if .Target.Story}}
+        <strong>{{.Target.Title}}</strong>
+        <p>You can only delete a story before its first comment. This can’t be undone.</p>
+      {{else}}
+        <div class="body">{{body .Target.Text}}</div>
+        <p>Your name and comment will be replaced with <strong>[deleted by user]</strong>. Replies will stay in place. This can’t be undone.</p>
+      {{end}}
+      <div class="inline"><button name="confirm" value="yes">{{.Title}}</button><a href="{{.Target.Link}}">Cancel</a></div>
+    {{end}}
+  </form>
+{{end}}
+
+{{define "moderate"}}
+  <p>{{template "author" .Story}} · <a href="{{.Story.Link}}">View in context</a></p>
+  {{if .Story.Story}}
+    <h2>{{.Story.Title}}</h2>
+    {{if .Story.URL}}<p>{{.Story.URL}}</p>{{end}}
+    <p>{{.Story.Count}} comments</p>
+    {{if .Target}}
+      <h2>Move comments to <a href="{{.Target.Link}}">{{.Target.Title}}</a></h2>
+      <p>{{template "author" .Target}} · {{.Target.Count}} comments</p>
+      {{if .Target.URL}}<p>{{.Target.URL}}</p>{{end}}
+      <p>The destination keeps its story and score. Replies move with their votes and timestamps. The original link will redirect there. This can’t be undone.</p>
+      <form method="post" action="/review" class="inline">
+        {{template "csrf" .}}<input type="hidden" name="id" value="{{.Story.ID}}">
+        <input type="hidden" name="target" value="{{.Target.ID}}">
+        <button name="decision" value="merge">Confirm merge</button><a href="/review?id={{.Story.ID}}">Cancel</a>
+      </form>
+    {{else}}
+      <h2>Merge into another story</h2>
+      <form method="get" action="/review" class="stack">
+        <input type="hidden" name="id" value="{{.Story.ID}}">
+        <label>Destination story link or ID<input name="target" maxlength="512" required></label>
+        <button>Preview merge</button>
+      </form>
+      <h2>Remove story</h2>
+      <p>This permanently deletes the story’s title, link and text from the live database. The whole discussion will disappear from the site.</p>
+      <form method="post" action="/review" class="inline">
+        {{template "csrf" .}}<input type="hidden" name="id" value="{{.Story.ID}}">
+        <button name="decision" value="remove">Remove story permanently</button><a href="{{.Story.Link}}">Cancel</a>
+      </form>
+    {{end}}
+  {{else}}
+    <div class="body">{{body .Story.Text}}</div>
+    {{range .Story.ReportCounts}}<p>{{.}}</p>{{end}}
+    <p>The comment will be hidden. Its replies will remain visible.</p>
+    <form method="post" action="/review" class="inline">
+      {{template "csrf" .}}<input type="hidden" name="id" value="{{.Story.ID}}">
+      <button name="decision" value="remove">Hide comment</button><a href="{{.Story.Link}}">Cancel</a>
+    </form>
+  {{end}}
+{{end}}

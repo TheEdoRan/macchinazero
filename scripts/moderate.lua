@@ -1,0 +1,143 @@
+-- All visibility changes share one cleanup path. Authors and moderators
+-- have separate permissions. Reporting never changes the item's visibility.
+local p, op, now, user, id = ARGV[1], ARGV[2], tonumber(ARGV[3]), ARGV[4], ARGV[5]
+local call = redis.call
+local item = p..'i:'..id
+local account = p..'u:'..user
+local function field(name) return call('HGET', item, name) end
+local root, author = field('root'), field('author')
+if field('status') ~= 'live' or call('HGET',p..'i:'..root,'status') ~= 'live' then
+    return '!Item unavailable.'
+end
+
+-- A pending report survives edits. A checked report prevents repeats
+-- only until the author changes the comment. Neither set grows per edit.
+local queue, reports = p..'check', p..'reports:'..id
+local onVersion = p..'reported-version:'..id
+local reasons = p..'reasons:'..id
+if op == 'report' then
+    if root == id or author == user or not call('HGET',account,'created') then
+        return '!You can only report another member’s comment.'
+    end
+    if call('SISMEMBER',reports,user) == 1 or call('SISMEMBER',onVersion,user) == 1 then
+        return 'reported'
+    end
+    if ARGV[9] and ARGV[9] ~= (field('version') or '0') then
+        return '!This comment changed. Reload and read the new version before reporting.'
+    end
+    local daily = p..'report-limit:'..user..':'..math.floor(now/86400)
+    if tonumber(call('GET',daily) or 0) >= 30 then return '!Daily report limit reached.' end
+    call('INCR',daily)
+    call('EXPIRE',daily,86400)
+    call('SADD',reports,user)
+    call('SADD',onVersion,user)
+    call('HINCRBY',reasons,ARGV[8] or 'other',1)
+    local count = call('HINCRBY',item,'reports',1)
+    if count >= tonumber(ARGV[6]) and call('ZADD',queue,'NX',now,id) == 1 then
+        if ARGV[7] == '1' then call('ZADD',p..'screen',now,id) end
+    end
+    return 'reported'
+end
+
+-- Only old, never-edited stories need their terms supplied by Go. Once
+-- edited, the current list also protects a concurrent moderator removal.
+local oldWords = field('terms') or ARGV[6]
+local function unindex()
+    for word in string.gmatch(oldWords,'%S+') do call('ZREM',p..'word:'..word,id) end
+end
+
+local deleting = op == 'delete'
+if op == 'edit' or deleting then
+    if author ~= user or not call('HGET',account,'created') then return '!Item unavailable.' end
+    if (op == 'edit' or root == id) and now >= tonumber(field('time')) + 86400 then
+        return '!The 24-hour window has closed.'
+    end
+    if (field('version') or '0') ~= ARGV[7] then return '!This item changed. Reload before continuing.' end
+    if op == 'edit' then
+        if root == id then
+            unindex()
+            for word in string.gmatch(ARGV[9],'%S+') do
+                local index = p..'word:'..word
+                call('ZADD',index,field('seq'),id)
+                call('ZREMRANGEBYRANK',index,0,-501)
+            end
+            call('HSET',item,'terms',ARGV[9])
+        end
+        call('HSET',item,'replacement',ARGV[8])
+        call('HINCRBY',item,'version',1)
+        -- Reports still count, but an old model label no longer applies.
+        call('HDEL',item,'review')
+        call('DEL',onVersion)
+        call('INCR',p..'revision')
+        return 'edited'
+    end
+    -- Keep tombstones and all descendants, even when the last visible
+    -- comment has disappeared. Publication and this check are serialized.
+    if root == id and call('ZCARD',p..'thread:'..id) > 0 then
+        return '!A story with comments cannot be deleted.'
+    end
+elseif call('HGET',account,'mod') ~= '1' then
+    return '!Moderator access required.'
+end
+
+if op == 'merge' then
+    local target = p..'i:'..ARGV[7]
+    if root ~= id or ARGV[7] == id or call('HGET',target,'root') ~= ARGV[7]
+       or call('HGET',target,'status') ~= 'live' then return '!Choose a different live story.' end
+    if call('HGET',target,'incoming') then return '!A merge is in progress. Try again shortly.' end
+elseif op == 'keep' then
+    if not call('ZSCORE',queue,id) then return '!Already checked.' end
+elseif op ~= 'remove' and not deleting then
+    return '!Invalid moderation action.'
+end
+if field('incoming') then return '!A merge is in progress. Try again shortly.' end
+call('ZREM',queue,id)
+call('ZREM',p..'screen',id)
+if not deleting then call('HSET',item,'checked_by',user,'checked_at',now,'decision',op) end
+call('HDEL',item,'review','reports')
+call('DEL',reports,reasons)
+if op == 'keep' then return 'kept' end
+
+-- Leave immutable bodies private and keep thread positions stable. Removing
+-- a story never walks a potentially unbounded list of replies or bookmarks.
+if op == 'merge' then
+    call('HSET',item,'status','merging','into',ARGV[7])
+    call('HSET',p..'i:'..ARGV[7],'incoming',id)
+    call('ZADD',p..'merges',now,id)
+else
+    call('HSET',item,'status',deleting and 'deleted' or 'removed')
+    if root == id or deleting then
+        call('HDEL',item,'replacement','terms')
+        call('ZADD',p..'purge',now,id)
+    end
+    local link = field('duplicate')
+    if deleting and link and call('GET',p..'url:'..link) == id then
+        call('DEL',p..'url:'..link)
+    end
+end
+call('DEL',onVersion)
+if not string.match(author,'^ghost%-') then
+    if call('ZREM',p..'by:'..author,id) == 1 then
+        call('HINCRBY',p..'u:'..author,'accepted',-1)
+    end
+end
+if root == id then
+    call('ZREM',p..'top',id)
+    call('ZREM',p..'new',id)
+    local sub = field('sub')
+    if sub and sub ~= '' then
+        call('ZREM',p..'top:'..sub,id)
+        call('ZREM',p..'new:'..sub,id)
+    end
+    unindex()
+else
+    call('ZREM',p..'comments',id)
+    call('HINCRBY',p..'i:'..root,'count',-1)
+    local parent = call('HGET',p..'i:'..field('parent'),'author')
+    if parent then
+        call('ZREM',p..'replies:'..parent,id)
+        call('SREM',p..'unread:'..parent,id)
+    end
+end
+call('INCR',p..'revision')
+return op

@@ -1,0 +1,70 @@
+{{define "communities"}}
+  <p>Subscribe to a community to add it under Top and in your Following feed.</p>
+  <div class="inline">{{range .Subs}}<a href="/s/{{.}}">#{{.}}</a>{{else}}No communities are open yet.{{end}}</div>
+  <h2>Proposals</h2>
+  {{template "founding-rules" .Required}}
+  {{range .Proposals}}
+    <div class="proposal">
+      <div>
+        <strong><a href="/s/{{.Name}}">#{{.Name}}</a></strong> by <a href="/u/{{.Creator}}">{{.Creator}}</a>
+        <small>{{.Count}}/{{.Required}} votes · <span title="{{date .Expires}}">{{.Remaining}}</span></small>
+      </div>
+      {{if .User}}
+        <form method="post" action="{{if .Backed}}/withdraw{{else}}/back{{end}}">
+          <input type="hidden" name="from" value="directory">
+          {{template "founding-button" .}}
+        </form>
+      {{end}}
+    </div>
+  {{end}}
+  {{if .User}}{{template "propose" .}}
+  {{else}}<p><a href="/login?next=/communities">Log in to propose or back a community</a></p>{{end}}
+{{end}}
+
+{{define "founding-rules"}}
+  <p>A proposal needs {{.}} {{if eq . 1}}backer{{else}}backers{{end}} within 48 hours. The creator and each backer set aside 8 streetcred.</p>
+  <p>Backers can withdraw for a refund. If the creator cancels or time runs out, everyone gets a refund. Once the community opens, payments are final and all founders are listed.</p>
+{{end}}
+
+{{define "community"}}
+  {{if eq .View "unclaimed"}}
+    <p>This community doesn’t exist yet. Want to start it?</p>
+    {{template "founding-rules" .Required}}
+    {{if .User}}{{template "propose" .}}
+    {{else}}<p><a href="/login?next={{.Path}}">Log in to propose #{{.Proposal.Name}}</a></p>{{end}}
+  {{else}}
+    {{with .Proposal}}
+      <p>Proposed by <a href="/u/{{.Creator}}">{{.Creator}}</a> · <strong>{{.Count}}/{{.Required}} votes</strong> · <span class="time-left">{{.Remaining}}</span></p>
+      {{if .Count}}<p>Backed by {{range $i, $name := .Founders}}{{if $i}}<a href="/u/{{$name}}">{{$name}}</a> {{end}}{{end}}</p>{{end}}
+      <p>Voting closes on {{date .Expires}}.</p>
+      {{if .Backed}}<p>You have 8 streetcred held here. {{if .IsCreator}}Cancel to refund everyone.{{else}}Withdraw your vote for a refund.{{end}}</p>{{end}}
+      {{template "founding-rules" .Required}}
+      {{if .User}}
+        <form class="inline" method="post" action="{{if .Backed}}/withdraw{{else}}/back{{end}}">
+          {{template "founding-button" .}}
+        </form>
+      {{else}}<p><a href="/login?next={{$.Path}}">Log in to back #{{.Name}}</a></p>{{end}}
+    {{end}}
+  {{end}}
+  <a href="/communities">All communities</a>
+{{end}}
+
+{{define "propose"}}
+  {{if lt .User.Balance 8}}<p>You need 8 streetcred to propose a community. <a href="/about#mining">How to earn streetcred</a></p>
+  {{else}}
+    <form method="post" action="/propose" class="stack">
+      {{template "csrf" .}}<input type="hidden" name="nonce" value="{{.Secret}}">
+      {{if .Proposal}}<input type="hidden" name="sub" value="{{.Proposal.Name}}">
+      {{else}}<label>New community<input name="sub" maxlength="20" required pattern="[a-z][a-z0-9]{1,19}" placeholder="lowercase letters and digits"></label>{{end}}
+      <button>Propose{{if .Proposal}} #{{.Proposal.Name}}{{end}} for 8 {{template "coin"}}</button>
+    </form>
+  {{end}}
+{{end}}
+
+{{define "founding-button"}}
+  {{template "csrf" .}}<input type="hidden" name="sub" value="{{.Name}}"><input type="hidden" name="version" value="{{.Version}}">
+  {{if .IsCreator}}<button class="secondary">Cancel proposal</button>
+  {{else if .Backed}}<button class="secondary">Withdraw vote</button>
+  {{else if lt .User.Balance 8}}<small>You need 8 streetcred to back this proposal.</small>
+  {{else}}<button>Back for 8 {{template "coin"}}</button>{{end}}
+{{end}}

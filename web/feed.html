@@ -1,0 +1,114 @@
+{{define "feed"}}
+{{if .Followed}}<div class="switcher" aria-label="Subscribed communities">
+  <a href="/" {{if eq .Path "/"}}aria-current="page"{{end}}>All</a>
+  <a href="/following" {{if eq .Path "/following"}}aria-current="page"{{end}}>Following</a>
+  {{range .Followed}}<a href="/s/{{.}}" {{if eq $.Sub .}}aria-current="page"{{end}}>#{{.}}</a>{{end}}
+</div>{{end}}
+{{if eq .Path "/search"}}
+  <form class="bar" method="get" action="/search"><input aria-label="Title keyword" name="q" value="{{.Query}}" placeholder="One title keyword" maxlength="48" required><button>Search</button></form>
+{{else if eq .Path "/following"}}<div class="bar"><h1>Following</h1><span>Newest stories from your communities</span></div>
+{{else if .Sub}}
+  <div class="bar"><h1>{{.Title}}</h1><a href="/s/{{.Sub}}" {{if not .Mode}}aria-current="page"{{end}}>Top</a><a href="/s/{{.Sub}}?show=new" {{if .Mode}}aria-current="page"{{end}}>New</a>
+  {{if .User}}<form class="subscribe" method="post" action="/subscribe">{{template "csrf" .}}<input type="hidden" name="sub" value="{{.Sub}}">
+    {{if .Follows .Sub}}<button name="action" value="unsubscribe">Unsubscribe</button>{{else}}<button name="action" value="subscribe">Subscribe</button>{{end}}
+  </form>{{else}}<a class="subscribe" href="/login?next={{.Return}}">Log in to subscribe</a>{{end}}</div>
+  <details class="sub-info"><summary>Community info</summary>
+    <p>Opened {{date .Opened}}</p>
+    {{range $i, $name := .Founders}}<a class="author" href="/u/{{$name}}">{{avatar $name}} {{$name}}</a> {{if not $i}}(creator){{else}}(founder){{end}} {{end}}
+  </details>
+{{else if .Profile}}
+  <div class="bar"><h1>{{avatar .Title}} {{.Title}}</h1><span>Joined {{date .Profile.Created}} · {{.Profile.Accepted}} published</span></div>
+{{else if and (ne .Path "/") (ne .Path "/new") (ne .Path "/comments")}}
+  <div class="bar"><h1>{{.Title}}</h1>{{if eq .Path "/review"}}<span>Comments reported by at least {{.Reports}} members. They stay public until hidden.</span>{{end}}</div>
+{{end}}
+{{if .Fresh}}<div class="fresh"><b>Just posted</b>{{range .Fresh}}<a href="{{.Link}}">{{.Title}}</a>{{end}}</div>{{end}}
+{{if and (eq .Path "/replies") .UnreadReplies}}
+  <noscript><form class="bar" method="post" action="/replies/read">
+    {{template "csrf" .}}<input type="hidden" name="next" value="{{.Return}}">
+    {{range .Items}}{{if .Unread}}<input type="hidden" name="id" value="{{.ID}}">{{end}}{{end}}
+    <button>Mark replies on this page as read</button>
+  </form></noscript>
+{{end}}
+{{range .Items}}
+  {{if .Story}}{{template "story" (row $ .)}}
+  {{else}}{{template "comment" (row $ .)}}{{end}}
+{{else}}
+  <div class="empty">
+    {{if eq .Path "/search"}}{{if .Query}}No matches for “{{.Query}}”.{{else}}Find a story by a word in its title.{{end}}
+    {{else if eq .Path "/following"}}No stories here yet. <a href="/communities">Browse communities</a>
+    {{else if eq .Path "/saved"}}No bookmarks yet. Use the bookmark beside a story or comment to save it here.
+    {{else if eq .Path "/replies"}}Replies to your stories and comments will appear here.
+    {{else if eq .Path "/review"}}No comments to check.
+    {{else if eq .Path "/activity"}}You haven’t posted yet.
+    {{else if or .Profile (eq .Path "/comments")}}Nothing here yet.
+    {{else}}<h1>No stories yet</h1><a href="/submit{{if .Sub}}?sub={{.Sub}}{{end}}">Submit the first story</a>{{end}}
+  </div>
+{{end}}
+{{template "pager" .}}
+{{end}}
+
+{{define "author"}}{{if .Anonymous}}<span class="author">{{avatar .Author}} {{.Author}}</span>{{else}}<a class="author" href="/u/{{.Author}}">{{avatar .Author}} {{.Author}}</a>{{end}}{{end}}
+
+{{define "vote-fields"}}
+{{template "csrf" .}}<input type="hidden" name="id" value="{{.Item.ID}}"><input type="hidden" name="next" value="{{.Return}}">
+{{end}}
+
+{{define "score"}}
+<div class="score {{.Item.Vote}}">
+  {{if not .User}}
+    <a href="/login?next={{.Return}}" title="Log in to upvote" aria-label="Log in to upvote">{{icon "up"}}</a>
+    <a class="down-arrow" href="/login?next={{.Return}}" title="Log in to downvote" aria-label="Log in to downvote">{{icon "down"}}</a>
+  {{else if or (eq .User.Name .Item.Author) (and .Item.Vote (not .Item.Undo))}}
+    <span>{{if eq .Item.Vote "down"}}{{icon "down"}}{{else}}{{icon "up"}}{{end}}</span>
+  {{else}}
+    <form method="post" action="/vote" data-inline>{{template "vote-fields" .}}
+      {{if .Item.Undo}}
+        <button name="action" value="undo" aria-label="Undo vote for a refund of {{.Item.VoteCost}} streetcred" data-tip="Undo · refund {{.Item.VoteCost}}">{{icon .Item.Vote}}</button>
+      {{else}}
+        <button name="action" value="up" aria-label="Upvote for 2 streetcred" data-tip="Upvote · 2 streetcred">{{icon "up"}}</button>
+        <button name="action" class="down-arrow" value="down" data-cost="{{.Item.DownvoteCost}}" aria-label="Downvote for {{.Item.DownvoteCost}} streetcred" data-tip="Downvote · {{.Item.DownvoteCost}} streetcred">{{icon "down"}}</button>
+      {{end}}
+    </form>
+  {{end}}
+  <b>{{.Item.Score}}</b>
+</div>
+{{end}}
+
+{{define "bookmark"}}
+{{if .User}}
+<form method="post" action="/vote" data-inline>{{template "vote-fields" .}}
+  <button class="bookmark {{if .Item.Saved}}marked{{end}}" name="action" value="save" aria-label="{{if .Item.Saved}}Remove bookmark{{else}}Save{{end}}" title="{{if .Item.Saved}}Remove bookmark{{else}}Save{{end}}">{{if .Item.Saved}}{{icon "saved"}}{{else}}{{icon "save"}}{{end}}</button>
+</form>
+{{else}}<a class="bookmark" href="/login?next={{.Return}}" title="Log in to save" aria-label="Log in to save">{{icon "save"}}</a>{{end}}
+{{end}}
+
+{{define "author-actions"}}
+  {{if .Item.Version}}<span>edited</span>{{end}}
+  {{if .CanEdit}}<a href="/edit?id={{.Item.ID}}">{{if .Item.Story}}Edit title{{else}}Edit{{end}}</a>{{end}}
+  {{if .CanDelete}}<a href="/delete?id={{.Item.ID}}">Delete</a>{{end}}
+{{end}}
+
+{{define "story"}}
+<article class="story" id="i{{.Item.ID}}">
+  {{template "score" .}}
+  <div class="story-main">
+    <h2>{{if .Item.URL}}<a class="headline" rel="ugc nofollow noreferrer" href="{{.Item.URL}}">{{.Item.Title}}</a> <span class="domain">{{domain .Item.URL}}</span>{{else}}<a class="headline" href="{{.Item.Link}}">{{.Item.Title}}</a>{{end}}</h2>
+    <div class="meta">
+      {{template "author" .Item}}<span class="dot">·</span>
+      <a href="{{.Item.Link}}" title="{{date .Item.Time}}">{{age .Now .Item.Time}}</a>
+      {{if .Item.Sub}}<span class="dot">·</span><a class="tag" href="/s/{{.Item.Sub}}">#{{.Item.Sub}}</a>{{end}}
+      {{template "author-actions" .}}
+      {{if and .User .User.Mod}}<a class="mod-link" href="/review?id={{.Item.ID}}">Moderate</a>{{end}}
+    </div>
+  </div>
+  <a class="discussion" href="{{.Item.Link}}" title="Discussion" aria-label="{{.Item.Count}} comments">{{icon "bubble"}} {{.Item.Count}}</a>
+  {{template "bookmark" .}}
+</article>
+{{end}}
+
+{{define "vote-result"}}
+<div data-result="{{.Message}}" data-balance="{{.User.Balance}}" data-paid="{{.Item.VoteCost}}">
+  {{template "score" .}}
+  {{if .Item.Story}}{{template "bookmark" .}}{{else}}{{template "actions" .}}{{end}}
+</div>
+{{end}}

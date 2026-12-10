@@ -1,0 +1,330 @@
+package main
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gomodule/redigo/redis"
+)
+
+type problem struct {
+	code    int
+	message string
+}
+
+func (p *problem) Error() string { return p.message }
+func bad(msg string) error       { return &problem{400, msg} }
+func missing() error             { return &problem{404, "Page not found."} }
+
+// A bounded, process-local admission filter comes before Redis, even for
+// unknown routes. Hashing into fixed slots trades occasional shared limits
+// for a fixed memory cost under address churn. Group IPv6 addresses by /64.
+type bucket struct {
+	minute                   int64
+	requests, posts, signups int
+}
+type admission struct {
+	sync.Mutex
+	slots [16384]bucket
+}
+
+func (a *app) allow(ip net.IP, r *http.Request, now int64) bool {
+	key := ip.To4()
+	if key == nil {
+		key = ip[:8]
+	}
+	mac := hmac.New(sha256.New, a.secret)
+	mac.Write(key)
+	i := int(binary.BigEndian.Uint16(mac.Sum(nil))) % len(a.limit.slots)
+	a.limit.Lock()
+	defer a.limit.Unlock()
+	b := &a.limit.slots[i]
+	if b.minute != now/60 {
+		*b = bucket{minute: now / 60}
+	}
+	b.requests++
+	if r.Method == "POST" {
+		b.posts++
+		if r.URL.Path == "/join" {
+			b.signups++
+		}
+	}
+	return b.requests <= 300 && (r.Method != "POST" || (b.posts <= 45 && (r.URL.Path != "/join" || b.signups <= 4)))
+}
+
+type cacheEntry struct {
+	body  []byte
+	until int64
+}
+type pageCache struct {
+	sync.RWMutex
+	pages map[string]cacheEntry
+}
+
+func (pc *pageCache) lookup(path string, now int64) []byte {
+	pc.RLock()
+	defer pc.RUnlock()
+	if entry := pc.pages[path]; entry.until > now {
+		return entry.body
+	}
+	return nil
+}
+func (pc *pageCache) put(path string, now int64, body []byte) {
+	pc.Lock()
+	defer pc.Unlock()
+	if pc.pages == nil || len(pc.pages) >= 64 {
+		pc.pages = make(map[string]cacheEntry)
+	}
+	pc.pages[path] = cacheEntry{body, now + 5}
+}
+
+type request struct {
+	*app
+	w        http.ResponseWriter
+	r        *http.Request
+	Now      int64
+	User     *account
+	CSRF     string
+	Work     *challenge
+	cacheKey string
+	ip       net.IP
+}
+
+// Keep registration limits coarser than ordinary traffic limits. A bot
+// should not gain a separate signup budget per IPv6 subnet in a delegation.
+func (q *request) signupNetwork() string {
+	network := q.ip.To4()
+	if network == nil {
+		network = q.ip[:7]
+	} else {
+		network = network[:3]
+	}
+	return q.sign("signup-network", num(q.Now/3600), string(network))
+}
+
+func (q *request) viewer() string {
+	if q.User == nil {
+		return ""
+	}
+	return q.User.Name
+}
+func (q *request) redirect(path string) error {
+	http.Redirect(q.w, q.r, path, http.StatusSeeOther)
+	return nil
+}
+
+func (a *app) cookieName(name string) string {
+	if a.secure {
+		return "__Host-mz-" + name
+	}
+	return "mz-" + name
+}
+func (q *request) cookie(name string) string {
+	cookie, err := q.r.Cookie(q.cookieName(name))
+	if err != nil || len(cookie.Value) != 43 {
+		return ""
+	}
+	return cookie.Value
+}
+func (q *request) setCookie(name, value string, seconds int) {
+	http.SetCookie(q.w, &http.Cookie{Name: q.cookieName(name), Value: value, Path: "/", MaxAge: seconds,
+		HttpOnly: true, Secure: q.secure, SameSite: http.SameSiteLaxMode})
+}
+
+// Only a small set of same-origin destinations can be used after POST.
+func localPath(raw string) string {
+	u, err := url.ParseRequestURI(raw)
+	if err != nil || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") ||
+		strings.ContainsAny(u.Path, "\\\r\n") || u.IsAbs() || u.Host != "" {
+		return "/"
+	}
+	return u.RequestURI()
+}
+
+func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+	h.Set("Cache-Control", "private, no-store")
+	if a.secure {
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+	}
+	if r.Method != "GET" && r.Method != "POST" && r.Method != "HEAD" {
+		h.Set("Allow", "GET, HEAD, POST")
+		http.Error(w, "Method not allowed", 405)
+		return
+	}
+	if r.Host != a.host {
+		// www is a second spelling of the main site, even when the proxy
+		// passes wildcard hosts through to the community router.
+		if r.Host == "www."+a.host {
+			http.Redirect(w, r, a.origin+r.URL.RequestURI(), http.StatusPermanentRedirect)
+			return
+		}
+		// Wildcard DNS is optional. Never share a login cookie with subdomains.
+		sub, ok := strings.CutSuffix(r.Host, "."+a.host)
+		if ok && communityName.MatchString(sub) && r.URL.Path == "/" && r.Method == "GET" {
+			http.Redirect(w, r, a.origin+"/s/"+sub, 302)
+		} else {
+			http.Error(w, "Invalid host", 421)
+		}
+		return
+	}
+	addr, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip := net.ParseIP(addr)
+	local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if a.proxy && (ip.IsLoopback() || (local != nil && local.Network() == "unix")) {
+		ip = net.ParseIP(r.Header.Get("X-Real-IP"))
+	}
+	now := time.Now().Unix()
+	if ip == nil || !a.allow(ip, r, now) {
+		h.Set("Retry-After", "60")
+		http.Error(w, "Please slow down.", 429)
+		return
+	}
+	if len(r.RequestURI) > 2048 {
+		http.Error(w, "Address too long", 414)
+		return
+	}
+	select {
+	case a.slots <- struct{}{}:
+		defer func() { <-a.slots }()
+	default:
+		http.Error(w, "Server busy", 503)
+		return
+	}
+
+	if r.Method != "POST" && strings.HasPrefix(r.URL.Path, "/static/") {
+		name := strings.TrimPrefix(r.URL.Path, "/static/")
+		switch name {
+		case "app.js", "proof.js", "site.css", "sky.svg", "logo.svg", "computer.svg", "reactions.svg", "coin.svg":
+			b, _ := files.ReadFile("web/" + name)
+			h.Set("Cache-Control", "public, max-age=3600")
+			h.Set("Content-Type", mime.TypeByExtension(name[strings.LastIndexByte(name, '.'):]))
+			w.Write(b)
+		default:
+			http.NotFound(w, r)
+		}
+		return
+	}
+
+	q := &request{app: a, w: w, r: r, Now: now, ip: ip}
+	if err := q.handle(); err != nil {
+		var p *problem
+		if !errors.As(err, &p) {
+			// Do not log request URLs, bodies, credentials or anonymous content.
+			log.Printf("request failed (%T)", err)
+			p = &problem{503, "Temporarily unavailable. Please try again."}
+		}
+		q.cacheKey = ""
+		q.Work = nil
+		q.render(p.code, &page{request: q, Title: http.StatusText(p.code), View: "error", Message: p.message})
+	}
+}
+
+func (q *request) handle() error {
+	r := q.r
+	path := r.URL.Path
+	sid := q.cookie("session")
+	if r.Method != "POST" && sid == "" && r.URL.RawQuery == "" &&
+		(path == "/" || path == "/new" || path == "/comments" || strings.HasPrefix(path, "/item/")) {
+		// All workers share the same revision. An in-flight render from
+		// before a removal cannot repopulate the new cache generation.
+		rev, err := redis.String(q.do("GET", q.prefix+"revision"))
+		if err != nil && err != redis.ErrNil {
+			return err
+		}
+		q.cacheKey = rev + path
+		if b := q.cache.lookup(q.cacheKey, q.Now); b != nil {
+			q.w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, err := q.w.Write(b)
+			return err
+		}
+	}
+	if sid != "" && path != "/anonymous" {
+		user, err := q.session(sid)
+		if err != nil {
+			return err
+		}
+		q.User = user
+	}
+	// A guest form uses its own browser nonce. Anonymous redemption never
+	// queries the account or includes its identifier in a Redis command.
+	owner := sid
+	if q.User == nil && q.cacheKey == "" {
+		owner = q.cookie("guest")
+		if owner == "" && r.Method != "POST" {
+			owner = token()
+			q.setCookie("guest", owner, 86400)
+		}
+	}
+	if owner != "" {
+		q.CSRF = q.sign("form", owner, "")
+	}
+	if r.Method == "POST" {
+		if r.Header.Get("Origin") != q.origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			return &problem{403, "Invalid request origin."}
+		}
+		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if media != "application/x-www-form-urlencoded" {
+			return &problem{415, "Use the site form."}
+		}
+		r.Body = http.MaxBytesReader(q.w, r.Body, 32<<10)
+		if err := r.ParseForm(); err != nil {
+			return bad("Invalid or oversized form.")
+		}
+		if q.CSRF == "" || !hmac.Equal([]byte(q.CSRF), []byte(r.PostForm.Get("csrf"))) {
+			return &problem{403, "Your form has expired. Reload the page."}
+		}
+		// A slow body must not extend an undo window or a signed ticket.
+		q.Now = time.Now().Unix()
+		return q.post(path, r.PostForm)
+	}
+	return q.read(path)
+}
+
+func (q *request) render(code int, p *page) error {
+	if q.User != nil && code == http.StatusOK {
+		n, err := q.unreadReplies()
+		if err != nil {
+			return err
+		}
+		p.UnreadReplies = n
+	}
+	var buf bytes.Buffer
+	if err := q.pages.ExecuteTemplate(&buf, "layout", p); err != nil {
+		log.Printf("template error: %v", err)
+		http.Error(q.w, "Rendering error", 500)
+		return nil
+	}
+	if code == 200 && q.cacheKey != "" && buf.Len() <= 256<<10 {
+		q.cache.put(q.cacheKey, q.Now, buf.Bytes())
+	}
+	q.w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	q.w.WriteHeader(code)
+	q.w.Write(buf.Bytes())
+	return nil
+}
+
+func parseID(raw string) (int64, error) {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 1 || num(n) != raw {
+		return 0, missing()
+	}
+	return n, nil
+}

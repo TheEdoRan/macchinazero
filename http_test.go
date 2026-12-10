@@ -1,0 +1,417 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os/exec"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Exercise the browser implementation against Go rather than testing two
+// copies of a Go solver. Only the worker tests require Node.
+func solveInWorker(t *testing.T, ch challenge) string {
+	t.Helper()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("no JavaScript runtime")
+	}
+	js := fmt.Sprintf(`
+            globalThis.crypto = require("node:crypto").webcrypto;
+            globalThis.postMessage = ({proof}) => { if (proof) process.stdout.write(proof); };
+            require("./web/proof.js");
+            onmessage({data:{bits:%d,rounds:%d,seed:%q}});
+        `, ch.Bits, ch.Rounds, ch.Seed)
+	out, err := exec.Command("node", "-e", js).CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(out))
+	}
+	return string(out)
+}
+
+func TestWorkerProof(t *testing.T) {
+	s := store{secret: []byte(token())}
+	const now = 1730000000
+	for _, kind := range []string{"join", "visit"} {
+		ch := s.challenge(kind, "client", now)
+		proof := solveInWorker(t, ch)
+		_, err := s.verify(ch.Ticket, proof, kind, "client", now+1)
+		must(t, err)
+		_, err = s.verify(ch.Ticket, proof, kind, "another", now+1)
+		refused(t, err)
+		_, err = s.verify(ch.Ticket, proof, kind, "client", now+901)
+		refused(t, err)
+		data, err := hex.DecodeString(proof)
+		must(t, err)
+		copy(data[4:8], data[8:12])
+		_, err = s.verify(ch.Ticket, hex.EncodeToString(data), kind, "client", now+1)
+		refused(t, err)
+	}
+}
+
+func TestFirstMinedCredit(t *testing.T) {
+	s := testStore(t)
+	endWelcomeGifts(t, s)
+	a, err := newApp(s, "https://example.test")
+	must(t, err)
+	now := time.Now().Unix()
+	w := httptest.NewRecorder()
+	q := &request{app: a, Now: now, CSRF: token(), ip: net.ParseIP("192.0.2.1"),
+		r: httptest.NewRequest("POST", "/join", nil), w: w}
+	signup := s.challenge("join", q.CSRF, now)
+	form := url.Values{"name": {"rookie"}, "ticket": {signup.Ticket}, "proof": {solveInWorker(t, signup)}}
+	must(t, q.post("/join", form))
+	body := w.Body.String()
+	if q.User != nil || len(w.Result().Cookies()) != 0 || strings.Contains(body, "<nav") || strings.Contains(body, "<a ") {
+		t.Fatal("signup continued before the key was saved")
+	}
+	key := regexp.MustCompile(`>(mz_[a-zA-Z0-9_-]{43})</textarea>`).FindStringSubmatch(body)
+	confirm := regexp.MustCompile(`name="confirmation" value="([^"]+)"`).FindStringSubmatch(body)
+	if len(key) != 2 || len(confirm) != 2 || strings.Count(body, key[1]) != 1 {
+		t.Fatal("expected a single displayed key and a separate confirmation")
+	}
+	reload := httptest.NewRecorder()
+	q.w = reload
+	must(t, q.post("/join", form))
+	if !strings.Contains(reload.Body.String(), key[1]) {
+		t.Fatal("resubmitting the same puzzle changed the displayed key")
+	}
+	f := url.Values{"confirmation": {confirm[1]}}
+	refused(t, q.post("/join/confirm", f))
+	f.Set("saved", "yes")
+	guest := q.CSRF
+	q.CSRF = token()
+	refused(t, q.post("/join/confirm", f))
+	q.CSRF, q.Now = guest, now+901
+	refused(t, q.post("/join/confirm", f))
+	q.Now = now
+	f.Set("confirmation", strings.Replace(confirm[1], "rookie.", "hijack.", 1))
+	refused(t, q.post("/join/confirm", f))
+	_, err = s.lookup("rookie")
+	refused(t, err)
+	f.Set("confirmation", confirm[1])
+	q.w = httptest.NewRecorder()
+	must(t, q.post("/join/confirm", f))
+	if q.User == nil || !q.User.accepts(key[1]) || q.w.(*httptest.ResponseRecorder).Code != http.StatusSeeOther {
+		t.Fatal("confirmed signup did not activate the displayed key")
+	}
+	replay := &request{app: a, Now: now, CSRF: guest, ip: q.ip}
+	refused(t, replay.post("/join/confirm", f))
+	balance(t, s, "rookie", 0)
+	refused(t, q.post("/visit", form))
+
+	var mining challenge
+	for elapsed := int64(0); elapsed <= 600; elapsed += 30 {
+		w := httptest.NewRecorder()
+		q.Now, q.w = now+elapsed, w
+		must(t, q.post("/reading", nil))
+		if elapsed == 600 {
+			must(t, json.Unmarshal(w.Body.Bytes(), &mining))
+		} else if w.Code != http.StatusNoContent {
+			t.Fatal("reading challenge issued early")
+		}
+	}
+	balance(t, s, "rookie", 0)
+	form = url.Values{"ticket": {mining.Ticket}, "proof": {"invalid"}}
+	refused(t, q.post("/visit", form))
+	balance(t, s, "rookie", 0)
+	form.Set("proof", solveInWorker(t, mining))
+	must(t, q.post("/visit", form))
+	refused(t, q.post("/visit", form))
+	balance(t, s, "rookie", 1)
+}
+
+func TestLinkSafety(t *testing.T) {
+	for _, raw := range []string{"//host", "javascript:alert(1)", "https://user@example.com", "https://example.com\\evil", "https://example.com/\u202ego"} {
+		if _, err := linkKey(raw); err == nil {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	a, err := linkKey("https://Example.org/?a=1&utm_source=test#frag")
+	must(t, err)
+	b, err := linkKey("https://example.org?a=1")
+	must(t, err)
+	if a != b {
+		t.Fatal("tracking bypassed duplicate check")
+	}
+	for _, raw := range []string{"//evil", "/\\evil", "/%5cevil", "https://evil", "/%2fevil", "/%0dX-Evil:1"} {
+		if localPath(raw) != "/" {
+			t.Errorf("unsafe redirect %q", raw)
+		}
+	}
+	input := "> <script>alert('hi')</script>\n    <img src=x onerror=alert(1)>\nhttps://example.com/?q=1&b=2"
+	html := string(body(input))
+	if strings.Contains(html, "<script") || strings.Contains(html, "<img") || !strings.Contains(html, `rel="ugc nofollow noreferrer"`) {
+		t.Fatal(html)
+	}
+}
+
+func TestProxyAddress(t *testing.T) {
+	a, err := newApp(&store{secret: []byte(token())}, "https://example.test")
+	must(t, err)
+	a.proxy = true
+	for _, tc := range []struct {
+		network, remote, header string
+		want                    int
+	}{
+		{"unix", "@", "192.0.2.1", 200},
+		{"unix", "@", "", 429},
+		{"tcp", "127.0.0.1:8080", "bogus", 429},
+		{"tcp", "192.0.2.1:8080", "bogus", 200},
+	} {
+		r := httptest.NewRequest("GET", a.origin+"/static/site.css", nil)
+		if tc.network == "unix" {
+			r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.UnixAddr{Net: "unix"}))
+		}
+		r.RemoteAddr = tc.remote
+		r.Header.Set("X-Real-IP", tc.header)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%+v: got %d", tc, w.Code)
+		}
+	}
+}
+
+func TestBrowserBoundary(t *testing.T) {
+	s := testStore(t)
+	key := founder(t, s, "editor")
+	origin := "https://example.test"
+	a, err := newApp(s, origin)
+	must(t, err)
+	send := func(method, path, from string, cookie *http.Cookie, form url.Values, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, origin+path, strings.NewReader(form.Encode()))
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		if method == "POST" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", from)
+		}
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d, want %d", method, path, w.Code, want)
+		}
+		return w
+	}
+	login := send("GET", "/login", "", nil, nil, 200)
+	guest := login.Result().Cookies()[0]
+	csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(login.Body.String())[1]
+	form := url.Values{"name": {"editor"}, "key": {key}, "csrf": {csrf}, "next": {"//evil.test"}}
+	send("POST", "/login", "https://evil.test", guest, form, 403)
+	send("POST", "/login", origin, nil, form, 403)
+	good := send("POST", "/login", origin, guest, form, 303)
+	if good.Header().Get("Location") != "/" {
+		t.Fatal("unsafe login redirect")
+	}
+	session := good.Result().Cookies()[0]
+	send("POST", "/replies/read", origin, session, form, 403)
+	if session.Domain != "" || !session.Secure || !session.HttpOnly || !strings.HasPrefix(session.Name, "__Host-") || session.SameSite != http.SameSiteLaxMode {
+		t.Fatal("weak session cookie")
+	}
+	send("POST", "/logout", origin, session, form, 403)
+	form.Set("csrf", a.sign("form", session.Value, ""))
+	form.Set("title", "<img src=x onerror=alert(1)>")
+	form.Set("text", "<script>alert(1)</script>")
+	send("POST", "/submit", origin, session, form, 303)
+	for _, path := range []string{"/", "/item/1", "/new", "/submit", "/account", "/review", "/replies", "/saved", "/activity", "/u/editor", "/about", "/communities", "/comments", "/search?q=img"} {
+		page := send("GET", path, "", session, nil, 200)
+		if page.Header().Get("Content-Security-Policy") == "" || strings.Contains(page.Body.String(), "<script>alert") || strings.Contains(page.Body.String(), "<img src=x") {
+			t.Fatal("unsafe page", path)
+		}
+	}
+	guestPage := send("GET", "/", "", nil, nil, 200)
+	if bytes.Contains(guestPage.Body.Bytes(), []byte(form.Get("csrf"))) || len(guestPage.Result().Cookies()) > 0 {
+		t.Fatal("cache contains personal data")
+	}
+	form.Set("text", strings.Repeat("x", 33<<10))
+	send("POST", "/submit", origin, session, form, 400)
+	send("POST", "/logout", origin, session, url.Values{"csrf": form["csrf"]}, 303)
+	send("GET", "/account", "", session, nil, 303)
+	for _, path := range []string{"/", "/new?page=2", "/search?q=a%20b&view=new"} {
+		r := httptest.NewRequest("GET", "https://www.example.test"+path, nil)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		if w.Code != 308 || w.Header().Get("Location") != origin+path || w.Header().Get("Set-Cookie") != "" {
+			t.Errorf("www failed to route %s to the main site", path)
+		}
+	}
+	for host, want := range map[string]int{"apple.example.test": 302, "attacker.test": 421} {
+		r := httptest.NewRequest("GET", "https://"+host+"/", nil)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		if w.Code != want || (want == 302 && w.Header().Get("Location") != origin+"/s/apple") {
+			t.Fatal(host, w.Code)
+		}
+	}
+}
+
+func TestUnreadCommentReplies(t *testing.T) {
+	s := testStore(t)
+	now := time.Now().Unix()
+	for _, name := range []string{"alice", "bob", "carol"} {
+		founder(t, s, name)
+	}
+	a, err := newApp(s, "https://example.test")
+	must(t, err)
+	alice, err := s.lookup("alice")
+	must(t, err)
+	q := &request{app: a, Now: now, User: alice}
+	view := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		q.w, q.r = w, httptest.NewRequest("GET", path, nil)
+		must(t, q.read(path))
+		return w.Body.String()
+	}
+	post := func(name string, root, parent int64) *item {
+		t.Helper()
+		it := &item{Root: root, Parent: parent, content: content{Text: "Hello"}}
+		_, err := s.insert(it, name, "", "", now)
+		must(t, err)
+		return it
+	}
+	story := post("alice", 0, 0)
+	post("bob", story.ID, story.ID)
+	parent := post("alice", story.ID, story.ID)
+	post("alice", story.ID, parent.ID)
+	if strings.Contains(view("/"), `class="unread"`) {
+		t.Fatal("a story response or self-reply triggered the envelope")
+	}
+	first := post("bob", story.ID, parent.ID)
+	if !strings.Contains(view("/"), `aria-label="1 unread reply"`) {
+		t.Fatal("missing unread indicator")
+	}
+	page := view("/replies")
+	if !strings.Contains(page, `data-unread="`+num(first.ID)+`"`) || strings.Count(page, `class="unread-label"`) != 1 ||
+		!strings.Contains(page, `class="down-arrow" value="down" data-cost="2"`) {
+		t.Fatal("wrong inbox markers or comment arrows")
+	}
+
+	// A GET is not a read receipt. Another reply may arrive before the
+	// browser acknowledges the visible comment. Duplicate receipts are safe.
+	second := post("carol", story.ID, parent.ID)
+	other := post("carol", story.ID, first.ID)
+	if !strings.Contains(view("/account"), `aria-label="2 unread replies"`) {
+		t.Fatal("wrong unread count")
+	}
+	for i := 0; i < 2; i++ {
+		w := httptest.NewRecorder()
+		q.w = w
+		must(t, q.post("/replies/read", url.Values{"id": {num(first.ID), num(other.ID)}}))
+		if w.Body.String() != "1" {
+			t.Fatal("receipt cleared a newer reply")
+		}
+	}
+	bobReply, err := s.get(other.ID, "bob")
+	must(t, err)
+	if !bobReply.Unread {
+		t.Fatal("one account changed another account's unread state")
+	}
+	_, err = s.run(moderate, "remove", now, "alice", second.ID, "")
+	must(t, err)
+	if strings.Contains(view("/"), `class="unread"`) {
+		t.Fatal("removed reply still triggers the indicator")
+	}
+}
+
+func TestDownvoteConfirmation(t *testing.T) {
+	s := testStore(t)
+	now := time.Now().Unix()
+	founder(t, s, "writer")
+	founder(t, s, "voter")
+	story := &item{content: content{Title: "Test story"}}
+	_, err := s.insert(story, "writer", "", "", now)
+	must(t, err)
+	comment := &item{Root: story.ID, Parent: story.ID, content: content{Text: "Test comment"}}
+	_, err = s.insert(comment, "writer", "", "", now)
+	must(t, err)
+	a, err := newApp(s, "https://example.test")
+	must(t, err)
+	voter, err := s.lookup("voter")
+	must(t, err)
+	for _, tc := range []struct {
+		id, price int64
+	}{{story.ID, 3}, {comment.ID, 2}} {
+		w := httptest.NewRecorder()
+		q := &request{app: a, User: voter, Now: now, w: w, r: httptest.NewRequest("POST", "/vote", nil)}
+		form := url.Values{"id": {num(tc.id)}, "action": {"down"}, "next": {story.Link()}}
+		must(t, q.vote(form))
+		if !strings.Contains(w.Body.String(), "Are you sure?") ||
+			!strings.Contains(w.Body.String(), `name="cost" value="`+num(tc.price)+`"`) {
+			t.Fatal("confirmation missing or wrong price")
+		}
+		form.Set("cost", "1")
+		refused(t, q.vote(form))
+		balance(t, s, voter.Name, 4096)
+		form.Set("cost", num(tc.price))
+		q.w = httptest.NewRecorder()
+		must(t, q.vote(form))
+		refused(t, q.vote(form))
+		got, err := s.get(tc.id, voter.Name)
+		must(t, err)
+		if got.Vote != "down" || got.Score != -1 || !got.Undo || got.VoteCost != tc.price {
+			t.Fatalf("wrong downvote state for item %d", tc.id)
+		}
+		balance(t, s, voter.Name, 4096-tc.price)
+		balance(t, s, "writer", 4091)
+		_, err = s.run(votes, "undo", now+59, voter.Name, tc.id)
+		must(t, err)
+		balance(t, s, voter.Name, 4096)
+	}
+
+	// A tab opened before deployment must get the original two-credit refund.
+	founder(t, s, "legacy")
+	_, err = s.do("HSET", s.prefix+"u:legacy", "balance", 100)
+	must(t, err)
+	_, err = s.do("HSET", s.prefix+"i:"+num(story.ID)+":votes", "legacy", "down:"+num(now))
+	must(t, err)
+	old, err := s.get(story.ID, "legacy")
+	must(t, err)
+	if !old.Undo || old.VoteCost != 2 {
+		t.Fatal("legacy vote displays the wrong refund")
+	}
+	_, err = s.run(votes, "undo", now+1, "legacy", story.ID)
+	must(t, err)
+	balance(t, s, "legacy", 102)
+}
+
+func TestLongThreadNewest(t *testing.T) {
+	s := testStore(t)
+	a, err := newApp(s, "https://example.test")
+	must(t, err)
+	founder(t, s, "author")
+	now := time.Now().Unix()
+	story := &item{content: content{Title: "Long thread"}}
+	_, err = s.insert(story, "author", "", "", now)
+	must(t, err)
+	parent := story.ID
+	for i := 1; i <= 110; i++ {
+		it := &item{Root: story.ID, Parent: parent, content: content{Text: fmt.Sprintf("Reply number %03d", i)}}
+		_, err = s.insert(it, "author", "", "", now)
+		must(t, err)
+		parent = it.ID
+	}
+	for path, count := range map[string]int{"/item/1": 100, "/item/1?focus=111": 10, "/item/1?show=new&since=108": 3} {
+		r := httptest.NewRequest("GET", "https://example.test"+path, nil)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		html := w.Body.String()
+		if w.Code != 200 || strings.Count(html, `class="comment"`) != count {
+			t.Fatal(path, w.Code, "unexpected comment count")
+		}
+		if count == 3 && (strings.Index(html, `id="c111"`) > strings.Index(html, `id="c110"`) || strings.Contains(html, `id="c108"`)) {
+			t.Fatal("newest filter incorrect")
+		}
+	}
+}
