@@ -1,22 +1,18 @@
 # Macchina Zero
 
-Use the Go version in `go.mod` (currently 1.27.5). `make check-go` refuses
-other local compilers. Run `make test` with Redis and Node on PATH. From a
-clean checkout use `make release` to build a Linux amd64 executable and
-the isolated server test binary under `dist/`. The target prints the exact
-commit and application SHA256. Use `make release OUT=/absolute/path` for
-a different destination. Generated binaries and private site configuration
-stay outside version control.
-
-
 A small English-language link and discussion site for Italy’s hacker community.
 Go serves HTML and embeds all assets, templates and Redis scripts in one binary.
 Redis is the only database. Redigo is the only non-standard Go runtime dependency.
 
 ## Try it locally
 
-Install Go and Redis 6.2 or newer. Use a currently patched Go toolchain for
-deployment. The source also builds with Go 1.20.
+Install Redis 6.2 or newer. Use the Go version in `go.mod` (currently 1.27.5).
+`make check-go` refuses other local compilers. Run `make test` with Redis and Node on
+PATH. From a clean checkout use `make release` to build a Linux amd64 executable and
+the isolated server test binary under `dist/`. The target prints the exact
+commit and application SHA256. Use `make release OUT=/absolute/path` for
+a different destination. Generated binaries and private site configuration
+stay outside version control.
 
     make demo
 
@@ -39,6 +35,11 @@ a password manager. There is no email recovery. The server never prints login
 keys. A signed-in user can replace a key using the current key. This revokes all
 previous sessions. Log in at /login and check reported comments at /review.
 
+An account can keep eight sessions. A ninth login signs out the oldest one.
+Redis orders session digests by a sequence number and expires the index after
+30 days without a login. Signing out removes both the session and its index
+entry. The session script also checks for key rotation before issuing a cookie.
+
 For a public instance behind a local TLS proxy, preserve Host, overwrite
 X-Real-IP with the actual client address and keep the Go listener private.
 
@@ -59,6 +60,28 @@ instance. Use a private socket, private network or rediss:// with authentication
 Never expose Redis publicly. Keep clocks synchronized. Set a connection limit,
 timeouts and traffic filtering at the proxy. The in-process limiter, short
 guest cache and bounded request sizes cannot absorb an upstream bandwidth flood.
+
+### Traffic limits and diagnostics
+
+Each process admits 96 simultaneous requests. At most 12 of these can serve
+discussion pages, including slow writes. The guest cache keeps up to 64 pages
+for five seconds, with a 4 MiB limit per entry and a 16 MiB total budget.
+A shared revision invalidates cached content after removal or editing.
+
+Each address (IPv6 /64) gets 300 ordinary requests per minute, including up
+to 45 POSTs and four signup proofs. Background reading, mining and inbox
+updates use a separate budget of 600 per address and 60 per signed-in
+reader. These fixed-size filters can occasionally share a bucket.
+
+The server emits a threshold warning for rate limits, 12 login attempts
+or 30 votes in a minute. It records a category and a keyed daily source
+identifier. No request URL, address, account, cookie or content is logged.
+To block dynamic requests from a source for up to 15 minutes, an operator
+can run the following command on the private primary using the identifier
+from a warning. Use the configured prefix. A shared network can include
+innocent readers. The identifier changes at midnight UTC.
+
+    SET mz:blocked:<source> 1 EX 900
 
 ## Registration
 
@@ -92,8 +115,11 @@ stays off. Normal access keys work during Telegram outages.
 4. To change chats, disconnect the current chat in Account using the current
    access key. Then link the new one.
 
-Codes expire in five minutes, allow five guesses and are consumed atomically
-with the change. A linked chat can request a recovery code once a minute.
+Codes expire in five minutes and are consumed atomically with the change.
+Pairing allows five guesses in the original session with the current key.
+Recovery uses a random 22-character code with 132 bits of entropy. Failed
+guesses cannot invalidate it. Only the linked chat can request a replacement,
+at most once a minute.
 The web form cannot trigger a message. The bot never asks for an access key.
 Anyone with control of the linked Telegram account can reset the site key.
 Enable two-step verification on Telegram. Redis stores a keyed digest of the
@@ -104,9 +130,11 @@ also lives in Redis, so protect backups as sensitive data.
 
 The primary holds account hashes, hashed session tokens, metadata, counters,
 moderation queues, sorted indexes and all streetcred mutations. Lua scripts
-validate before debiting. A vote settles after a 60-second undo window. Every
-process may run settlement, since removing a due payment and awarding it happen
-in the same script. Redis scripts are atomic with respect to other clients.
+validate before debiting. A vote charges immediately. For 60 seconds only
+the voter sees the provisional score. Undo removes the pending vote and
+refunds it. Afterward, any process can settle a due vote. The same script
+updates the public score, ranking and any author payment, then removes the
+queue entry. Redis scripts are atomic with respect to other clients.
 Redis does not roll back a script that fails partway through.
 
 Bodies are immutable JSON records in 4,096-slot buckets. The store selects
@@ -145,6 +173,10 @@ pending votes. A deployment that reads originals without applying replacements
 would display obsolete content. Keep readers and writers on compatible builds.
 
 ## Moderation
+
+Moderator profiles and public bylines carry a MOD badge based on the
+current account role. Registration reserves staff and site names, ignoring
+case and underscores. Existing accounts keep their names.
 
 All submissions publish immediately, including anonymous stories. A named
 story costs 4 streetcred and a comment costs 1. Posting limits, cooldowns,
@@ -200,9 +232,10 @@ bearer secret and can be used once within 30 calendar days (UTC).
 
 ## Product defaults
 
-The first 1,000 registrations receive a one-time welcome gift of 42
-streetcred. Later registrations start at zero. Redis claims the gift in
-the signup script after the proof and registration limits pass. Posting,
+The launch pool contains 1,000 welcome gifts of 42 streetcred. A network
+can claim up to three in a rolling 24-hour window. The signup script claims
+a gift atomically after registration checks pass. Other registrations start
+at zero and can earn immediately through reading. Posting,
 voting, anonymous passes and founding a community have no account-age or
 posting-history requirements. Costs and rate limits still apply.
 
@@ -236,17 +269,24 @@ cancellations. Keep all writers on this version or newer.
 Newest puts deep replies first by publication order and links to their context.
 Since last visit uses a browser-local publication sequence, without a server
 read-history table. Thread pages contain at most 100 comments. The text format
-escapes HTML, supports quotes and indented code, and links HTTP(S) addresses.
+escapes HTML, supports quotes and indented code, and checks the first 16
+HTTP(S) link candidates in each body. Further URLs stay visible as plain text.
 
-The browser solves a small SHA-256 generalized birthday puzzle in a worker.
-Registration uses six chained 16-bit collision rounds. Reading uses one 12-bit
-round. Each proof tree has eight leaves. The server verifies the structure and
-hashes, authenticates the challenge and enforces issuance and replay limits.
-This is a custom cost mechanism. It does not prove a human is present. Benchmark
-the worker on low-end phones and review the economics before public rollout. In addition to per-process request limits, Redis caps
-successful registrations at eight per IPv4 /24 or IPv6 /56 per UTC hour and
-256 per hour overall. Network counters use rotating keyed digests. Tune these
-launch defaults to real traffic, especially on shared networks.
+### Proof of work
+
+A worker solves chained 16-bit SHA-256 generalized birthday puzzles. Signup
+uses 96 rounds. New challenges rise to 192 rounds after 64 successful
+registrations in the UTC hour and 384 after 256. Reading uses six rounds.
+Increasing the round count keeps the solver's peak table size constant.
+Each proof tree has eight leaves. The server authenticates the difficulty,
+purpose, owner and issue time, then verifies each tree and the chain.
+The work raises the cost of automation. A sufficiently resourced attacker
+can still solve puzzles and rotate networks.
+
+There is no global signup cutoff. Redis caps registrations at eight per
+IPv4 /24 or IPv6 /56 per UTC hour. Hourly counters use rotating keyed
+digests. The separate welcome limit stores only the latest three grant
+timestamps and serial numbers under a keyed network digest for 24 hours.
 
 ## Tests
 
@@ -254,5 +294,5 @@ launch defaults to real traffic, especially on shared networks.
     REDIS_SERVER=/path/to/another/redis-server make test
 
 Tests launch isolated Redis processes and never use REDIS_URL. Node is optional
-for the test that runs the browser worker against the Go verifier. Production
+for the tests that run the browser worker against the Go verifier. Production
 does not require Node. No frontend installation or bundle step is needed.

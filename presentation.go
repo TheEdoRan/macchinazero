@@ -106,6 +106,9 @@ var webLink = regexp.MustCompile(`https?://[^\s<>"']+`)
 // independently. Nothing, including a quote or code block, can inject markup.
 func body(text string) template.HTML {
 	var out strings.Builder
+	// Bound URL validation and markup expansion across the whole body.
+	// All subsequent links remain visible as escaped text.
+	links := 16
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(line, "    ") {
@@ -118,7 +121,8 @@ func body(text string) template.HTML {
 			line = strings.TrimSpace(line[1:])
 		}
 		last := 0
-		for _, span := range webLink.FindAllStringIndex(line, -1) {
+		for _, span := range webLink.FindAllStringIndex(line, links) {
+			links--
 			raw := strings.TrimRight(line[span[0]:span[1]], ".,;!)")
 			if _, err := linkKey(raw); err != nil {
 				continue

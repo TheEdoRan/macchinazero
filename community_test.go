@@ -159,7 +159,7 @@ func TestLegacyProposalRefund(t *testing.T) {
 func TestHeldStreetcredLimits(t *testing.T) {
 	s := testStore(t)
 	now := time.Now().Unix()
-	_, err := s.run(accounts, "register", now, "alice", digest(token()), token(), "network")
+	_, err := s.run(accounts, "register", now, "alice", digest(token()), token(), "network", "network")
 	must(t, err)
 	founder(t, s, "bob")
 	key := s.prefix + "u:alice"

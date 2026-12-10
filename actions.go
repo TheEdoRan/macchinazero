@@ -17,6 +17,7 @@ import (
 var (
 	communities   = script("community")
 	accounts      = script("account")
+	sessions      = script("session")
 	publish       = script("publish")
 	moderate      = script("moderate")
 	mergeBatch    = script("merge")
@@ -94,7 +95,7 @@ func (q *request) login(name, key string) error {
 func (q *request) startSession(user *account) error {
 	const ttl = 30 * 86400
 	sid := token()
-	if _, err := q.do("SET", q.prefix+"session:"+digest(sid), user.Name+":"+user.generation(), "EX", ttl); err != nil {
+	if _, err := q.run(sessions, "login", user.Name, digest(sid), user.keyHash, user.generation(), ttl); err != nil {
 		return err
 	}
 	q.setCookie("session", sid, ttl)
@@ -116,6 +117,18 @@ func (s *store) createFounder(name string) (string, error) {
 	return key, err
 }
 
+// Normalize separators as well as case so "site_admin" and "SiteAdmin"
+// cannot claim an official role. Existing logins are unaffected.
+func reservedUsername(name string) bool {
+	switch strings.ReplaceAll(strings.ToLower(name), "_", "") {
+	case "admin", "admins", "administrator", "mod", "mods", "moderator", "moderators",
+		"staff", "support", "macchinazero", "macchinazeroapp", "macchinazerobot", "macchinazerohelp",
+		"siteadmin", "sitemoderator", "root", "system", "official", "team", "webmaster", "helpdesk", "security":
+		return true
+	}
+	return false
+}
+
 type signup struct {
 	Name, Key, Confirmation string
 }
@@ -126,6 +139,9 @@ func (q *request) prepareSignup(f url.Values) error {
 	name := strings.ToLower(strings.TrimSpace(f.Get("name")))
 	if !username.MatchString(name) {
 		return bad("Use 3–16 letters, digits or underscores, starting with a letter.")
+	}
+	if reservedUsername(name) {
+		return bad("That username is reserved.")
 	}
 	ticket := f.Get("ticket")
 	if _, err := q.verify(ticket, f.Get("proof"), "join", q.CSRF, q.Now); err != nil {
@@ -162,9 +178,15 @@ func (q *request) confirmSignup(f url.Values) error {
 		return bad("Signup expired. Start again to get a new key.")
 	}
 	name, keyHash, proofID := parts[0], parts[1], parts[2]
+	if reservedUsername(name) {
+		return bad("That username is reserved.")
+	}
 	// Redis checks the name again and consumes the original proof once,
 	// including when the same signup was submitted in multiple tabs.
-	if _, err := q.run(accounts, "register", q.Now, name, keyHash, proofID, q.signupNetwork()); err != nil {
+	network := q.networkPrefix()
+	hourly := q.sign("signup-network", num(q.Now/3600), network)
+	daily := q.sign("welcome-network", "", network)
+	if _, err := q.run(accounts, "register", q.Now, name, keyHash, proofID, hourly, daily); err != nil {
 		return err
 	}
 	user, err := q.lookup(name)
@@ -217,7 +239,7 @@ func (q *request) post(path string, f url.Values) error {
 		}
 		return q.render(200, &page{request: q, View: "key", Title: "Save your new access key", Secret: key})
 	case "/logout":
-		if _, err := q.do("DEL", q.prefix+"session:"+digest(q.cookie("session"))); err != nil {
+		if _, err := q.run(sessions, "logout", name, digest(q.cookie("session"))); err != nil {
 			return err
 		}
 		q.setCookie("session", "", -1)

@@ -5,7 +5,7 @@
     {{template "proof" .}}
     <label>Username<input name="name" autocomplete="username" minlength="3" maxlength="16" required pattern="[a-zA-Z][a-zA-Z0-9_]{2,15}"></label>
     <small>3–16 letters, numbers or underscores. Start with a letter.</small>
-    <p>{{if .ShowWelcome}}The first 1,000 members receive <strong>42 streetcred</strong> as a welcome gift from our earliest users.{{else}}You start with 0 streetcred.{{end}} You can <a href="/about#streetcred">earn streetcred by reading</a> right away. Your browser solves a signup puzzle to slow down bots.</p>
+    <p>{{if .ShowWelcome}}Our first users are giving away 1,000 welcome gifts of <strong>42 streetcred</strong>, up to three per network in 24 hours.{{else}}You start with 0 streetcred.{{end}} You can <a href="/about#streetcred">earn streetcred by reading</a> right away. Your browser solves a puzzle to slow down bots. Allow a few seconds, or longer on a phone or during a signup rush.</p>
     <button>Get access key</button>
     <output aria-live="polite"></output>
     <noscript>Signup requires JavaScript to solve the puzzle.</noscript>
@@ -123,9 +123,9 @@
   <section class="guide">
     <h2 id="streetcred">Streetcred</h2>
     <p>Streetcred is your private balance for posting, voting and opening communities. You can earn and spend it from the moment you join. There’s no waiting period or minimum number of posts.</p>
-    <p>The first 1,000 members receive a one-time gift of <strong>42 streetcred</strong> from our earliest users. Everyone who joins after that starts at zero and can earn their first credit by reading.</p>
+    <p>Our earliest users are giving away 1,000 welcome gifts of <strong>42 streetcred</strong>. To slow down automated signups, only three accounts on the same network can receive one in any 24 hours. If you miss out, you start at zero and can earn your first credit by reading.</p>
     <h3 id="mining">Earning by reading</h3>
-    <p>Log in and read a feed or a discussion. After <strong>10 minutes of active reading</strong>, your browser automatically solves a small proof-of-work puzzle to earn 1 streetcred. The signup puzzle is separate.</p>
+    <p>Log in and read a feed or a discussion. After <strong>10 minutes of active reading</strong>, your browser automatically solves a small proof-of-work puzzle to earn 1 streetcred. Reading takes six rounds of work. Signup takes 96 rounds, rising to 192 or 384 when many people join in the same hour.</p>
     <p>Time adds up across visits. For example, five minutes in the morning and five in the afternoon can earn you a credit. The browser checks in every 30 seconds. Hidden tabs and long idle periods don’t count. Opening more tabs won’t speed things up.</p>
     <p>Mining pauses at a <strong>balance of 100</strong>. Spend some streetcred to start mining again. This is a balance limit, so there’s no midnight reset.</p>
     <p>After each reward, the wait for the next one depends on how long it’s been since you last posted a story, commented or voted. If you haven’t done any of those yet, the clock starts at signup.</p>
@@ -158,7 +158,7 @@
       </tbody>
     </table>
     <h3>Votes and rewards</h3>
-    <p>Undo a vote within 60 seconds for a refund. Wait two minutes to repeat a refunded vote. Downvotes lower the score without taking streetcred from the author.</p>
+    <p>Only you see your vote for the first 60 seconds. Undo it during that time for a refund. After that it counts toward the public score and ranking. Wait two minutes to repeat a refunded vote. Downvotes lower the score without taking streetcred from the author.</p>
     <p>An upvote can pay the author 1 after the undo window. Each voter can reward the same author twice a day. A story can earn back up to 4. Anonymous posts never earn credit.</p>
     <p>Regular earnings stop at 255 streetcred. A one-time grant can put you above that limit. Site founders can transfer streetcred for a 10% fee rounded up.</p>
     <p>Use React on someone else’s comment to choose Love, Fun, Insightful or WTF. Pick another to switch, or the same one to remove it. Reactions are free and don’t affect ranking.</p>
@@ -189,7 +189,8 @@
     <form class="stack" method="post" action="/recover">
       {{template "csrf" .}}
       <label>Macchina Zero username<input name="name" autocomplete="username" maxlength="16" required></label>
-      {{template "otp" .}}
+      <label>Recovery code<input name="code" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" minlength="22" maxlength="22" required></label>
+      <small>Paste the 22-character code from Telegram. It expires in five minutes.</small>
       <button>Replace lost key</button>
     </form>
   {{end}}

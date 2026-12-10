@@ -49,17 +49,30 @@ type challenge struct {
 	Bits, Rounds int
 }
 
-func difficulty(kind string) (int, int) {
-	if kind == "join" {
-		return 16, 6
+// Increase sequential work, not the peak size of the worker's two tables.
+// High signup volume makes the next puzzles harder without closing signup.
+func roundsFor(kind string, joins int) int {
+	if kind != "join" {
+		return 6
 	}
-	return 12, 1
+	switch {
+	case joins >= 256:
+		return 384
+	case joins >= 64:
+		return 192
+	default:
+		return 96
+	}
 }
 
 func (s *store) challenge(kind, owner string, now int64) challenge {
-	ticket := s.issue(kind, owner, now)
-	bits, rounds := difficulty(kind)
-	return challenge{ticket, digest(ticket), bits, rounds}
+	return s.puzzle(kind, owner, now, roundsFor(kind, 0))
+}
+
+func (s *store) puzzle(kind, owner string, now int64, rounds int) challenge {
+	level := strconv.Itoa(rounds)
+	ticket := level + "." + s.issue(kind+"-"+level, owner, now)
+	return challenge{ticket, digest(ticket), 16, rounds}
 }
 
 // The worker solves a small generalized birthday problem (k=3). Each leaf
@@ -106,18 +119,19 @@ func validRound(seed [32]byte, proof []byte, bits int) bool {
 }
 
 func (s *store) verify(ticket, solution, kind, owner string, now int64) (int64, error) {
-	stamp, ok := s.check(ticket, kind, owner, now, 900)
-	if !ok {
+	level, signed, _ := strings.Cut(ticket, ".")
+	rounds, err := strconv.Atoi(level)
+	stamp, ok := s.check(signed, kind+"-"+level, owner, now, 900)
+	if !ok || err != nil || rounds < roundsFor(kind, 0) || rounds > 384 {
 		return 0, bad("Challenge expired. Reload and try again.")
 	}
-	bits, rounds := difficulty(kind)
 	data, err := hex.DecodeString(solution)
 	if err != nil || len(data) != 36*rounds {
 		return 0, bad("Invalid proof of work.")
 	}
 	seed := sha256.Sum256([]byte(ticket))
 	for len(data) > 0 {
-		if !validRound(seed, data[:36], bits) {
+		if !validRound(seed, data[:36], 16) {
 			return 0, bad("Invalid proof of work.")
 		}
 		seed = sha256.Sum256(append(seed[:], data[:36]...))

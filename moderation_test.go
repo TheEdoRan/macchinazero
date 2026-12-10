@@ -18,7 +18,7 @@ func TestReportsAndRemoval(t *testing.T) {
 		founder(t, s, name)
 	}
 	for i := 1; i <= 6; i++ {
-		_, err := s.run(accounts, "register", now, "user"+num(int64(i)), digest(token()), token(), "network")
+		_, err := s.run(accounts, "register", now, "user"+num(int64(i)), digest(token()), token(), "network", "network")
 		must(t, err)
 	}
 	a, err := newApp(s, "https://example.test")
@@ -66,7 +66,7 @@ func TestReportsAndRemoval(t *testing.T) {
 	queue(1)
 	got, err := s.get(parent.ID, "user1")
 	must(t, err)
-	if got.Status != "live" || !got.Reported || got.Reports != 3 || got.Score != 1 {
+	if got.Status != "live" || !got.Reported || got.Reports != 3 || got.Score != 0 {
 		t.Fatal("reporting changed visibility or counted a duplicate")
 	}
 	balance(t, s, "user1", 42)
@@ -222,7 +222,7 @@ func TestComposerAndModeratorControls(t *testing.T) {
 	endWelcomeGifts(t, s)
 	now := time.Now().Unix()
 	founder(t, s, "editor")
-	_, err := s.run(accounts, "register", now, "newcomer", digest(token()), token(), "network")
+	_, err := s.run(accounts, "register", now, "newcomer", digest(token()), token(), "network", "network")
 	must(t, err)
 	root := &item{content: content{Title: "Open thread"}}
 	_, err = s.insert(root, "editor", "", "", now)

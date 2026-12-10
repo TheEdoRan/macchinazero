@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"log"
 	"mime"
@@ -28,42 +26,6 @@ func (p *problem) Error() string { return p.message }
 func bad(msg string) error       { return &problem{400, msg} }
 func missing() error             { return &problem{404, "Page not found."} }
 
-// A bounded, process-local admission filter comes before Redis, even for
-// unknown routes. Hashing into fixed slots trades occasional shared limits
-// for a fixed memory cost under address churn. Group IPv6 addresses by /64.
-type bucket struct {
-	minute                   int64
-	requests, posts, signups int
-}
-type admission struct {
-	sync.Mutex
-	slots [16384]bucket
-}
-
-func (a *app) allow(ip net.IP, r *http.Request, now int64) bool {
-	key := ip.To4()
-	if key == nil {
-		key = ip[:8]
-	}
-	mac := hmac.New(sha256.New, a.secret)
-	mac.Write(key)
-	i := int(binary.BigEndian.Uint16(mac.Sum(nil))) % len(a.limit.slots)
-	a.limit.Lock()
-	defer a.limit.Unlock()
-	b := &a.limit.slots[i]
-	if b.minute != now/60 {
-		*b = bucket{minute: now / 60}
-	}
-	b.requests++
-	if r.Method == "POST" {
-		b.posts++
-		if r.URL.Path == "/join" {
-			b.signups++
-		}
-	}
-	return b.requests <= 300 && (r.Method != "POST" || (b.posts <= 45 && (r.URL.Path != "/join" || b.signups <= 4)))
-}
-
 type cacheEntry struct {
 	body  []byte
 	until int64
@@ -71,6 +33,7 @@ type cacheEntry struct {
 type pageCache struct {
 	sync.RWMutex
 	pages map[string]cacheEntry
+	size  int
 }
 
 func (pc *pageCache) lookup(path string, now int64) []byte {
@@ -81,13 +44,27 @@ func (pc *pageCache) lookup(path string, now int64) []byte {
 	}
 	return nil
 }
+
+// Keep large public discussions cacheable without letting a handful of
+// responses pin arbitrary buffer capacity. Cached slices are immutable.
 func (pc *pageCache) put(path string, now int64, body []byte) {
+	const budget = 16 << 20
+	if len(body) > 4<<20 {
+		return
+	}
 	pc.Lock()
 	defer pc.Unlock()
-	if pc.pages == nil || len(pc.pages) >= 64 {
+	if pc.pages == nil {
 		pc.pages = make(map[string]cacheEntry)
 	}
-	pc.pages[path] = cacheEntry{body, now + 5}
+	for key, entry := range pc.pages {
+		if key == path || entry.until <= now || len(pc.pages) >= 64 || pc.size+len(body) > budget {
+			delete(pc.pages, key)
+			pc.size -= len(entry.body)
+		}
+	}
+	pc.pages[path] = cacheEntry{bytes.Clone(body), now + 5}
+	pc.size += len(body)
 }
 
 type request struct {
@@ -100,18 +77,19 @@ type request struct {
 	Work     *challenge
 	cacheKey string
 	ip       net.IP
+	source   string
 }
 
 // Keep registration limits coarser than ordinary traffic limits. A bot
 // should not gain a separate signup budget per IPv6 subnet in a delegation.
-func (q *request) signupNetwork() string {
+func (q *request) networkPrefix() string {
 	network := q.ip.To4()
 	if network == nil {
 		network = q.ip[:7]
 	} else {
 		network = network[:3]
 	}
-	return q.sign("signup-network", num(q.Now/3600), string(network))
+	return string(network)
 }
 
 func (q *request) viewer() string {
@@ -192,7 +170,11 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ip = net.ParseIP(r.Header.Get("X-Real-IP"))
 	}
 	now := time.Now().Unix()
-	if ip == nil || !a.allow(ip, r, now) {
+	var source string
+	if ip != nil {
+		source = a.sourceID(ip, now)
+	}
+	if ip == nil || !a.allow(source, r, now) {
 		h.Set("Retry-After", "60")
 		http.Error(w, "Please slow down.", 429)
 		return
@@ -200,6 +182,18 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(r.RequestURI) > 2048 {
 		http.Error(w, "Address too long", 414)
 		return
+	}
+	// Include writes to slow readers in this bound. A discussion flood
+	// cannot occupy the entire pool, even on a cold or personalized page.
+	if r.Method != "POST" && strings.HasPrefix(r.URL.Path, "/item/") {
+		select {
+		case a.threads <- struct{}{}:
+			defer func() { <-a.threads }()
+		default:
+			h.Set("Retry-After", "1")
+			http.Error(w, "Discussions are busy. Please retry.", 503)
+			return
+		}
 	}
 	select {
 	case a.slots <- struct{}{}:
@@ -223,7 +217,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	q := &request{app: a, w: w, r: r, Now: now, ip: ip}
+	q := &request{app: a, w: w, r: r, Now: now, ip: ip, source: source}
 	if err := q.handle(); err != nil {
 		var p *problem
 		if !errors.As(err, &p) {
@@ -238,6 +232,13 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (q *request) handle() error {
+	blocked, err := redis.Bool(q.do("EXISTS", q.prefix+"blocked:"+q.source))
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return &problem{429, "This network is temporarily rate limited."}
+	}
 	r := q.r
 	path := r.URL.Path
 	sid := q.cookie("session")
@@ -293,6 +294,10 @@ func (q *request) handle() error {
 		}
 		// A slow body must not extend an undo window or a signed ticket.
 		q.Now = time.Now().Unix()
+		if background(r) && q.User != nil && !q.allowReader(q.viewer(), q.Now) {
+			q.w.Header().Set("Retry-After", "60")
+			return &problem{429, "Please slow down."}
+		}
 		return q.post(path, r.PostForm)
 	}
 	return q.read(path)
@@ -312,7 +317,7 @@ func (q *request) render(code int, p *page) error {
 		http.Error(q.w, "Rendering error", 500)
 		return nil
 	}
-	if code == 200 && q.cacheKey != "" && buf.Len() <= 256<<10 {
+	if code == 200 && q.cacheKey != "" {
 		q.cache.put(q.cacheKey, q.Now, buf.Bytes())
 	}
 	q.w.Header().Set("Content-Type", "text/html; charset=utf-8")

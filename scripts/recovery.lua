@@ -46,20 +46,22 @@ if op == 'unlink' then
     return 'ok'
 end
 
--- A failed guess consumes an attempt. A correct guess and the corresponding
--- key rotation or link commit together, so two requests cannot reuse a code.
+-- Pairing has a short numeric code and a session-bound attempt budget.
+-- Reset codes are long random secrets. Only success or expiry spends one.
 local pair = op == 'confirm'
 if not pair and op ~= 'reset' then return invalid end
 local challenge = p..(pair and 'tg:pair:' or 'tg:recover:')..who
 local expected = call('HGET',challenge,'code')
 if not expected then return invalid end
+if pair and (call('HGET',challenge,'session') ~= binding or call('HGET',user,'key') ~= value) then
+    return invalid
+end
 if proof ~= expected then
-    if call('HINCRBY',challenge,'tries',1) >= 5 then call('DEL',challenge) end
+    if pair and call('HINCRBY',challenge,'tries',1) >= 5 then call('DEL',challenge) end
     return invalid
 end
 local chat = call('HGET',challenge,'chat')
 if pair then
-    if call('HGET',challenge,'session') ~= binding or call('HGET',user,'key') ~= value then return invalid end
     if call('EXISTS',owner(chat)) == 1 or call('HEXISTS',user,'telegram') == 1 then return invalid end
     call('SET',owner(chat),who)
     call('HSET',user,'telegram',chat)

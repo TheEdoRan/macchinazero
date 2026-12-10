@@ -21,20 +21,20 @@ func TestLastWelcomeGift(t *testing.T) {
 	key := s.prefix + "welcome:count"
 	_, err := s.do("SET", key, 998)
 	must(t, err)
-	_, err = s.run(accounts, "register", now, "early", digest(token()), "once", "local")
+	_, err = s.run(accounts, "register", now, "early", digest(token()), "once", "local", "local")
 	must(t, err)
 	balance(t, s, "early", 42)
 	// Neither an existing username nor a reused signup proof takes a place.
-	_, err = s.run(accounts, "register", now, "early", digest(token()), token(), "local")
+	_, err = s.run(accounts, "register", now, "early", digest(token()), token(), "local", "local")
 	refused(t, err)
-	_, err = s.run(accounts, "register", now, "retry", digest(token()), "once", "local")
+	_, err = s.run(accounts, "register", now, "retry", digest(token()), "once", "local", "local")
 	refused(t, err)
 	var wg sync.WaitGroup
 	for i := 0; i < 6; i++ {
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			if _, err := s.run(accounts, "register", now, name, digest(token()), token(), "local"); err != nil {
+			if _, err := s.run(accounts, "register", now, name, digest(token()), token(), "local", "local"); err != nil {
 				t.Error(err)
 			}
 		}(fmt.Sprintf("reader%d", i))
@@ -64,7 +64,7 @@ func TestLastWelcomeGift(t *testing.T) {
 func TestMiningLimit(t *testing.T) {
 	s := testStore(t)
 	now := time.Now().Unix()
-	_, err := s.run(accounts, "register", now, "reader", digest(token()), token(), "local")
+	_, err := s.run(accounts, "register", now, "reader", digest(token()), token(), "local", "local")
 	must(t, err)
 	key := s.prefix + "u:reader"
 	_, err = s.do("HSET", key, "balance", 99, "reading", 600)
@@ -101,7 +101,7 @@ func TestNewAccountPrivileges(t *testing.T) {
 	s := testStore(t)
 	now := time.Now().Unix()
 	founder(t, s, "writer")
-	_, err := s.run(accounts, "register", now, "member", digest(token()), token(), "local")
+	_, err := s.run(accounts, "register", now, "member", digest(token()), token(), "local", "local")
 	must(t, err)
 	post := &item{content: content{Title: "Fresh story"}}
 	_, err = s.insert(post, "writer", "", "", now)

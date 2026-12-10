@@ -144,11 +144,19 @@ func (a *app) handleTelegram(ctx context.Context, update telegramUpdate) error {
 	} else if msg.Text != "/recover" && msg.Text != "/start recover" {
 		return nil
 	}
-	n, err := rand.Int(rand.Reader, big.NewInt(100000000))
-	if err != nil {
-		return err
+	// A reset is public, so use a copyable 132-bit secret. There is no
+	// username-wide attempt counter an attacker could exhaust. Pairing
+	// already requires the original session and the current access key.
+	var code string
+	if op == "recover" {
+		code = token()[:22]
+	} else {
+		n, err := rand.Int(rand.Reader, big.NewInt(100000000))
+		if err != nil {
+			return err
+		}
+		code = fmt.Sprintf("%08d", n.Int64())
 	}
-	code := fmt.Sprintf("%08d", n.Int64())
 	chat := a.sign("telegram-chat", "", num(msg.Chat.ID))
 	result, err := a.run(recovery, op, chat, a.sign("telegram-code", op, code), secret)
 	if err != nil {
@@ -187,7 +195,7 @@ func (q *request) telegramAction(path string, f url.Values) error {
 	code := strings.TrimSpace(f.Get("code"))
 	if path == "/recover" && name == "" {
 		user := strings.ToLower(strings.TrimSpace(f.Get("name")))
-		if !username.MatchString(user) {
+		if !username.MatchString(user) || len(code) != 22 {
 			return bad("Invalid username or code.")
 		}
 		key := "mz_" + token()

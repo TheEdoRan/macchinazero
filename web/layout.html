@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Macchina Zero</title>
 <link rel="icon" href="/static/computer.svg">
-<link rel="stylesheet" href="/static/site.css?v=8">
-<script src="/static/app.js?v=7" defer></script>
+<link rel="stylesheet" href="/static/site.css?v=9">
+<script src="/static/app.js?v=8" defer></script>
 </head>
 <body>
 {{if .Signup}}
@@ -127,7 +127,7 @@
 
 {{define "downvote-copy"}}
   <p id="downvote-reason">Downvote spam, misleading claims or off-topic contributions. If you simply disagree, consider replying instead.</p>
-  <p id="downvote-price">This costs <strong><span data-cost>{{.}}</span> streetcred</strong> and lowers the score by 1. Undo within 60 seconds for a full refund.</p>
+  <p id="downvote-price">This costs <strong><span data-cost>{{.}}</span> streetcred</strong> and lowers the score by 1 after 60 seconds. Undo before then for a full refund.</p>
 {{end}}
 
 {{define "coin"}}<img class="coin" src="/static/coin.svg" width="16" height="16" alt="streetcred" title="Streetcred">{{end}}

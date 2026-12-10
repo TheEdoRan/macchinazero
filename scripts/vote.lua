@@ -1,5 +1,5 @@
--- Voter debit and score change commit together. Hold the author's share for
--- the undo window so that undo never has to claw back money already spent.
+-- Charge on click, but only publish the score after the undo window.
+-- A pending vote is visible to its voter alone and cannot affect rank.
 local p, op, now, user, id = ARGV[1], ARGV[2], tonumber(ARGV[3]), ARGV[4], ARGV[5]
 local call = redis.call
 local function get(k,f) return call('HGET',k,f) end
@@ -24,24 +24,55 @@ local function credit(key,amount,refundTag)
     end
 end
 
+local function adjust(item,id,delta)
+    local score = call('HINCRBY',item,'score',delta)
+    if get(item,'root') == id and visible(item) then
+        local posted = tonumber(get(item,'time'))
+        -- Compare exponentially decaying scores without a periodic rerank.
+        local rank = posted + 28800 * math.log(1+math.abs(score)) * (score < 0 and -1 or 1)
+        call('ZADD',p..'top',rank,id)
+        local sub = get(item,'sub')
+        if sub ~= '' then call('ZADD',p..'top:'..sub,rank,id) end
+    end
+end
+
+local function settle(tag)
+    local id, voter = string.match(tag,'^(%d+):(.+)$')
+    local item = p..'i:'..id
+    local votes = item..':votes'
+    local vote = get(votes,voter)
+    if not vote or string.match(vote,':settled$') then return end
+    local direction, cost = string.match(vote,'^(%a+):%d+:(%d+):pending$')
+    local pending = direction ~= nil
+    if pending then
+        local settled = string.gsub(vote,':pending$',':settled')
+        call('HSET',votes,voter,settled)
+    else
+        -- Legacy queue entries are upvotes already in the public score.
+        direction, cost = 'up', '2'
+    end
+    if not visible(item) then
+        credit(p..'u:'..voter,tonumber(cost),tag)
+        return
+    end
+    if pending then adjust(item,id,direction == 'up' and 1 or -1) end
+    local author = get(item,'author')
+    if direction ~= 'up' or string.match(author,'^ghost%-') then return end
+    local pair = p..'pair:'..voter..':'..author..':'..math.floor(now/86400)
+    if tonumber(call('GET',pair) or 0) < 2 and
+        (get(item,'root') ~= id or tonumber(get(item,'paid') or 0) < 4) then
+        call('INCR',pair)
+        call('EXPIRE',pair,86400)
+        call('HINCRBY',item,'paid',1)
+        credit(p..'u:'..author,1)
+    end
+end
+
 if op == 'settle' then
     local due = call('ZRANGEBYSCORE',p..'due','-inf',now,'LIMIT',0,64)
-    for _,v in ipairs(due) do
-        local story, voter = string.match(v,'^(%d+):(.+)$')
-        local item = p..'i:'..story
-        local author = get(item,'author')
-        -- Limit how much a pair can recycle. A story only recoups its fee.
-        local pair = p..'pair:'..voter..':'..author..':'..math.floor(now/86400)
-        if not visible(item) then
-            credit(p..'u:'..voter,2,v)
-        elseif tonumber(call('GET',pair) or 0) < 2 and
-            (get(item,'root') ~= story or tonumber(get(item,'paid') or 0) < 4) then
-            call('INCR',pair)
-            call('EXPIRE',pair,86400)
-            call('HINCRBY',item,'paid',1)
-            credit(p..'u:'..author,1)
-        end
-        call('ZREM',p..'due',v)
+    for _,tag in ipairs(due) do
+        settle(tag)
+        call('ZREM',p..'due',tag)
     end
     return tostring(#due)
 end
@@ -85,19 +116,16 @@ end
 local votes = item..':votes'
 local old = get(votes,user)
 local tag = id..':'..user
-local delta
 if op == 'undo' then
     if not old then return '!No vote to undo.' end
-    -- Older votes stored only direction and time. All of them cost 2.
-    local direction, stamp, paid = string.match(old,'^(%a+):(%d+):?(%d*)$')
+    local direction, stamp, paid, state = string.match(old,'^(%a+):(%d+):?(%d*):?(%a*)$')
     if not direction then return '!Invalid vote record.' end
     if now >= tonumber(stamp)+60 then return '!The 60-second undo window has closed.' end
-    delta = direction == 'up' and -1 or 1
-    -- A slow request can arrive after another worker has settled the vote.
-    -- Only refund if this transaction actually removed the pending payment.
-    if direction == 'up' and not string.match(author,'^ghost%-') and call('ZREM',p..'due',tag) == 0 then
-        return '!This vote has already settled.'
-    end
+    if state == 'settled' then return '!This vote has already settled.' end
+    local queued = state == 'pending' or (direction == 'up' and not string.match(author,'^ghost%-'))
+    if queued and call('ZREM',p..'due',tag) == 0 then return '!This vote has already settled.' end
+    -- Before deferred scoring, even reversible votes had a public score.
+    if state == '' then adjust(item,id,direction == 'up' and -1 or 1) end
     call('HDEL',votes,user)
     call('SET',p..'undo:'..tag..':'..direction,1,'EX',120)
     credit(account,tonumber(paid) or 2,tag)
@@ -118,22 +146,12 @@ elseif op == 'up' or op == 'down' then
     -- A vote can cross the cap (256 -> 254). Remember its eligibility for
     -- a full refund only through the undo window, without changing roles.
     if balance > earningLimit(account) then call('SET',p..'grant-refund:'..tag,1,'EX',120) end
-    delta = op == 'up' and 1 or -1
     call('HINCRBY',account,'balance',-cost)
     call('HSET',account,'active',now)
-    call('HSET',votes,user,op..':'..now..':'..cost)
+    call('HSET',votes,user,op..':'..now..':'..cost..':pending')
     call('EXPIREAT',votes,posted+1209720)
-    if op == 'up' and not string.match(author,'^ghost%-') then call('ZADD',p..'due',now+60,tag) end
+    call('ZADD',p..'due',now+60,tag)
 else
     return '!Invalid vote.'
 end
-local score = call('HINCRBY',item,'score',delta)
-if live and get(item,'root') == id then
-    -- Equivalent to exponential time decay. Relative order changes only
-    -- on votes and publication, so no rescoring job is needed.
-    local rank = posted + 28800 * math.log(1+math.abs(score)) * (score < 0 and -1 or 1)
-    call('ZADD',p..'top',rank,id)
-    local sub = get(item,'sub')
-    if sub ~= '' then call('ZADD',p..'top:'..sub,rank,id) end
-end
-return tostring(score)
+return op

@@ -11,8 +11,8 @@ if op == 'register' or op == 'founder' then
         local hour = math.floor(now/3600)
         local net = p..'joins:'..hour..':'..ARGV[7]
         local all = p..'joins:'..hour
-        if tonumber(call('GET',net) or 0) >= 8 or tonumber(call('GET',all) or 0) >= 256 then
-            return '!Signup is busy. Please try again next hour.'
+        if tonumber(call('GET',net) or 0) >= 8 then
+            return '!This network reached its signup limit. Try again next hour.'
         end
         -- Both the proof and the subsequent save-key confirmation can
         -- live for 15 minutes. Cover even the last second of both windows.
@@ -24,8 +24,16 @@ if op == 'register' or op == 'founder' then
         -- Claim a welcome gift only after all signup checks pass. Redis
         -- serializes the last place with competing registrations.
         local gifts = p..'welcome:count'
-        if tonumber(call('GET',gifts) or 0) < 1000 then
-            call('INCR',gifts)
+        -- Keep only the three latest grants per network. The member
+        -- is a sequence number, so grants in the same second are distinct
+        -- without recording which accounts received them.
+        local recent = p..'welcome:net:'..ARGV[8]
+        if tonumber(call('GET',gifts) or 0) < 1000 and
+            #call('ZRANGEBYSCORE',recent,'('..(now-86400),'+inf') < 3 then
+            local serial = call('INCR',gifts)
+            call('ZADD',recent,now,serial)
+            call('ZREMRANGEBYRANK',recent,0,-4)
+            call('EXPIRE',recent,86400)
             call('HSET',key,'balance',42,'welcome',42,'welcome_pending',1)
         else
             call('HSET',key,'balance',0)

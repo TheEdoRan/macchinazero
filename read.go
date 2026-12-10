@@ -105,7 +105,11 @@ func (q *request) read(path string) error {
 				return err
 			}
 			p.ShowWelcome = gifts < 1000
-			work := q.challenge("join", q.CSRF, q.Now)
+			joins, err := redis.Int(q.do("GET", q.prefix+"joins:"+num(q.Now/3600)))
+			if err != nil && err != redis.ErrNil {
+				return err
+			}
+			work := q.puzzle("join", q.CSRF, q.Now, roundsFor("join", joins))
 			q.Work = &work
 		}
 	case "/communities", "/submit", "/anonymous":

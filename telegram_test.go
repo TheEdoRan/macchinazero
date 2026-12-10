@@ -53,7 +53,7 @@ func TestTelegramRecovery(t *testing.T) {
 		t.Helper()
 		select {
 		case message := <-replies:
-			code := regexp.MustCompile(`[0-9]{8}`).FindString(message)
+			code := regexp.MustCompile(`[A-Za-z0-9_-]{22}|[0-9]{8}`).FindString(message)
 			if code == "" {
 				t.Fatal("no code in private reply")
 			}
@@ -117,9 +117,14 @@ func TestTelegramRecovery(t *testing.T) {
 	if len(replies) != 0 {
 		t.Fatal("rate limit failed")
 	}
-	for i := 0; i < 5; i++ {
-		refused(t, reset("wrong"))
+	if len(code) != 22 {
+		t.Fatal("expected a high-entropy recovery code")
 	}
+	for i := 0; i < 20; i++ {
+		refused(t, reset(token()[:22]))
+	}
+	must(t, reset(code))
+	guest.User = nil
 	refused(t, reset(code))
 	clearCooldown := func() {
 		_, err := db.do("DEL", db.prefix+"tg:cool:"+record)
@@ -127,6 +132,7 @@ func TestTelegramRecovery(t *testing.T) {
 	}
 	clearCooldown()
 	deliver("/start recover")
+	guest.w = httptest.NewRecorder()
 	code = getCode()
 	must(t, reset(code))
 	old, err := db.session(sid)

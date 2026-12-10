@@ -166,7 +166,7 @@ type item struct {
 	Vote, Reaction              string
 	VoteCost                    int64
 	Saved, Undo                 bool
-	Reported                    bool
+	Reported, Mod               bool
 	Unread                      bool
 	Reports                     int
 	ReportCounts                []string
@@ -259,7 +259,7 @@ func (s *store) items(ids []int64, viewer string) ([]*item, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkRoots(out); err != nil {
+	if err := s.checkContext(out); err != nil {
 		return nil, err
 	}
 	groups := make(map[*shard][]*item)
@@ -280,22 +280,34 @@ func (s *store) items(ids []int64, viewer string) ([]*item, error) {
 
 // Stale references can remain in bookmarks and other members' profiles.
 // Check each distinct thread once before fetching any reply bodies.
-func (s *store) checkRoots(items []*item) error {
+// Moderator badges reflect the current role, even on older submissions.
+func (s *store) checkContext(items []*item) error {
+	var authors []string
+	mods := make(map[string]bool)
 	var ids []int64
 	live := make(map[int64]bool)
 	for _, it := range items {
+		if _, seen := mods[it.Author]; !seen && it.Status == "live" && !it.Anonymous() {
+			mods[it.Author] = false
+			authors = append(authors, it.Author)
+		}
 		if _, seen := live[it.Root]; !it.Story() && !seen {
 			live[it.Root] = false
 			ids = append(ids, it.Root)
 		}
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 && len(authors) == 0 {
 		return nil
 	}
 	c := s.primary.Get()
 	defer c.Close()
 	for _, id := range ids {
 		if err := c.Send("HGET", s.prefix+"i:"+num(id), "status"); err != nil {
+			return err
+		}
+	}
+	for _, name := range authors {
+		if err := c.Send("HGET", s.prefix+"u:"+name, "mod"); err != nil {
 			return err
 		}
 	}
@@ -309,7 +321,15 @@ func (s *store) checkRoots(items []*item) error {
 		}
 		live[id] = status == "live"
 	}
+	for _, name := range authors {
+		role, err := redis.String(c.Receive())
+		if err != nil && err != redis.ErrNil {
+			return err
+		}
+		mods[name] = role == "1"
+	}
 	for _, it := range items {
+		it.Mod = mods[it.Author]
 		if !it.Story() && !live[it.Root] {
 			it.Status = "hidden"
 		}
@@ -382,7 +402,16 @@ func (s *store) metadata(ids []int64, viewer string) ([]*item, error) {
 				}
 			}
 			v, details, _ := strings.Cut(fields[0], ":")
-			stamp, paid, priced := strings.Cut(details, ":")
+			stamp, price, priced := strings.Cut(details, ":")
+			paid, state, _ := strings.Cut(price, ":")
+			if state == "pending" {
+				// Only the voter sees their provisional score.
+				if v == "up" {
+					it.Score++
+				} else {
+					it.Score--
+				}
+			}
 			it.Vote, it.Saved = v, fields[2] != ""
 			it.VoteCost = number(paid)
 			if v != "" && !priced {
@@ -391,7 +420,7 @@ func (s *store) metadata(ids []int64, viewer string) ([]*item, error) {
 			if !it.Story() {
 				it.Reaction = fields[1]
 			}
-			it.Undo = v != "" && time.Now().Unix() < number(stamp)+60
+			it.Undo = v != "" && state != "settled" && time.Now().Unix() < number(stamp)+60
 			pending, err := redis.Bool(c.Receive())
 			if err != nil {
 				return nil, err

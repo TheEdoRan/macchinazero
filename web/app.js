@@ -244,7 +244,7 @@ document.addEventListener('submit',async e => {
       $('.bookmark',item).closest('form').replaceWith($('.bookmark',doc).closest('form'));
     }
     const undo = $('.score [value=undo]',row);
-    if (button.value === 'up' || button.value === 'down') toast('Vote recorded · −'+data.dataset.paid+' streetcred',undo);
+    if (button.value === 'up' || button.value === 'down') toast('Vote counts in 60s · −'+data.dataset.paid+' streetcred',undo);
     if (button.value === 'report') toast('Comment reported. Its score is unchanged.');
     if (button.value === 'undo') toast('Vote undone');
     if (button.value === 'save') toast(data.dataset.result === 'saved' ? 'Saved' : 'Bookmark removed');
@@ -255,8 +255,12 @@ document.addEventListener('submit',async e => {
 function work(form,done,fail) {
   const worker = new Worker('/static/proof.js');
   const job = form.elements.ticket.dataset;
+  const progress = $('output',form);
   worker.onmessage = ({data}) => {
-    if (data.round && $('output',form)) $('output',form).textContent = 'Checking browser… ' + data.round + '/' + job.rounds;
+    // Keep live announcements sparse, even for the longest signup puzzle.
+    if (progress && data.round && data.round % (job.rounds/8) === 0) {
+      progress.textContent = 'Solving puzzle… ' + Math.round(100*data.round/job.rounds) + '%';
+    }
     if (data.proof) {
       worker.terminate();
       form.elements.proof.value = data.proof;
@@ -271,7 +275,7 @@ const join = $('#join');
 if (join) join.onsubmit = e => {
   e.preventDefault();
   $('button',join).disabled = true;
-  $('output',join).textContent = 'Checking browser…';
+  $('output',join).textContent = 'Solving puzzle…';
   work(join,() => join.submit(),() => {
     $('button',join).disabled = false;
     $('output',join).textContent = 'Puzzle failed. Reload the page and try again.';
