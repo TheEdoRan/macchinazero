@@ -155,11 +155,12 @@ dialog.panel button {min-height:42px}
 dialog.panel button:disabled {cursor:not-allowed}
 dialog.panel [value=cancel] {background:var(--tint);box-shadow:none;color:var(--ink)}
 
-.lead {padding:0 25px 20px 73px;font-size:14px}
+.lead,.thread-compose {padding:0 25px 16px 73px;font-size:14px}
+.thread-compose {padding-top:16px;border-bottom:1px solid var(--line)}
 .lead .story {margin:0 -25px 0 -73px;padding-top:20px;border:0}
 .lead .story:hover {background:none}
 .lead .story h2 {font-size:20px}
-.lead .body {margin:7px 0 13px}
+.lead .body {margin-top:7px}
 .meta .mod-link {color:var(--active)}
 .mod-badge {display:inline-block;background:var(--active);color:var(--paper);font:700 10px/1.5 var(--mono);letter-spacing:.04em;padding:0 4px;vertical-align:middle}
 .check,.tombstone {font-size:13px;background:var(--tint);padding:10px;margin:10px 0}
@@ -207,6 +208,7 @@ dialog.panel [value=cancel] {background:var(--tint);box-shadow:none;color:var(--
 .composer summary::-webkit-details-marker {display:none}
 .composer .stack {margin-top:6px}
 .stack.composer {gap:8px;margin:12px 0 0}
+.thread-compose .composer {margin:0}
 .composer textarea:disabled {background:var(--tint);color:var(--muted);resize:none}
 .composer :disabled {cursor:not-allowed}
 .branch {margin-left:39px;border-left:2px solid #aaa3d8}
@@ -257,7 +259,8 @@ dialog.panel [value=cancel] {background:var(--tint);box-shadow:none;color:var(--
   .panel,.bar,footer {padding:17px 14px;gap:12px}
   .bar h1 {width:100%}
   .bar.thread-tabs {font-size:13px}
-  .lead {padding:0 14px 14px}
+  .lead,.thread-compose {padding:0 14px 14px}
+  .thread-compose {padding-top:14px}
   .lead .story {margin:0 -14px}
   .lead .story h2 {font-size:17px}
   .comment,.branch .comment {padding:12px 8px 7px 1px}

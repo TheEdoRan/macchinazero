@@ -259,6 +259,12 @@ func TestComposerAndModeratorControls(t *testing.T) {
 	q.User, err = s.lookup("editor")
 	must(t, err)
 	page := render()
+	tabs := strings.Index(page, "data-thread=")
+	form := strings.Index(page, "data-composer")
+	first := strings.Index(page, `<article class="comment"`)
+	if tabs < 0 || form <= tabs || first <= form {
+		t.Fatal("expected discussion tabs, top-level composer, then the first comment")
+	}
 	// Live balance updates replace the numeric text. Keep the currency
 	// outside that node and include it in the accessible reply price.
 	if !strings.Contains(page, `data-balance>`+num(q.User.Balance)+`</span> <img class="coin"`) ||

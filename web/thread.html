@@ -2,10 +2,6 @@
 <section class="lead">
   {{template "story" (row . .Story)}}
   {{if .Story.Text}}<div class="body">{{body .Story.Text}}</div>{{end}}
-  {{if .Closed}}<p>This discussion is closed.</p>
-  {{else if .User}}{{template "compose" (row . .Story)}}
-  {{else}}<div class="stack composer"><textarea aria-label="Comment" rows="3" disabled placeholder="Log in to comment"></textarea>
-    <a href="/login?next={{.Return}}">Log in to comment</a></div>{{end}}
 </section>
 <div class="bar thread-tabs" data-thread="{{.Story.ID}}" data-latest="{{.Latest}}" data-since="{{.Since}}">
   <h1>{{.Story.Count}} {{if eq .Story.Count 1}}comment{{else}}comments{{end}}</h1>
@@ -13,6 +9,12 @@
   <a href="{{.Path}}?show=new" {{if and .Mode (not .Since)}}aria-current="page"{{end}}>Newest</a>
   <a data-since-link {{if .Since}}aria-current="page"{{else}}hidden{{end}} href="{{.Path}}?show=new&amp;since={{.Since}}">Since last visit</a>
   <button type="button" class="link" data-jump hidden>Next new ↓</button>
+</div>
+<div class="thread-compose">
+  {{if .Closed}}<p>This discussion is closed.</p>
+  {{else if .User}}{{template "compose" (row . .Story)}}
+  {{else}}<div class="stack composer"><textarea aria-label="Comment" rows="3" disabled placeholder="Log in to comment"></textarea>
+    <a href="/login?next={{.Return}}">Log in to comment</a></div>{{end}}
 </div>
 <section class="comments">
 {{range .Items}}{{template "comment" (row $ .)}}{{else}}
