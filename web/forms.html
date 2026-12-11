@@ -168,14 +168,14 @@
     <p>Your original photo stays on your device. The public drawing uses the C64 or ZX Spectrum palette. Keep it suitable for everyone. Moderators can remove an avatar and disable editing.</p>
     <h2>Posting and moderation</h2>
     <p>Stories and comments appear as soon as you post them. Members can post up to 4 stories and 60 comments per UTC day. Leave 10 minutes between stories and 30 seconds between comments. You can buy one anonymous pass per week.</p>
-    <p>For 24 hours after posting, you can edit a story’s title or a comment. You can make five edits in ten minutes and 20 in 24 hours across all your posts. You can also delete a story during that time if it has never received a comment. Anonymous stories aren’t linked to an account, so these controls are unavailable.</p>
+    <p>For 24 hours after posting, you can edit a story’s title and text or edit a comment. The original URL stays fixed. You can make five edits in ten minutes and 20 in 24 hours across all your posts. You can also delete a story during that time if it has never received a comment. Anonymous stories aren’t linked to an account, so these controls are unavailable.</p>
     <p>You can delete a comment at any time. Your name and text disappear, and replies stay under <strong>[deleted by user]</strong>. Deleting a post or comment doesn’t refund streetcred.</p>
     <h3><a href="/communities">Community proposals</a></h3>
     {{template "founding-rules" .Required}}
     <p>Streetcred held for a proposal counts toward your mining and earning limits. Your balance shows what you can spend.</p>
     <p>Choose a reason and select Send report to flag a comment. Cancel sends nothing. Reports cost 1 streetcred each, up to 10 per UTC day. They don’t change the score. Reports from {{.Reports}} different members put a comment on the moderators’ list. A moderator can hide it while keeping replies visible, remove a story and its discussion, or merge duplicate discussions.</p>
     <h2>Reading</h2>
-    <p>Top ranks stories by age and net votes. New shows every published story in order. Moderators can pin one story to the main Top page and one in each community. Changing a pinned title removes the pin.</p>
+    <p>Top ranks stories by age and net votes. New shows every published story in order. Moderators can pin one story to the main Top page and one in each community. Editing a pinned story removes the pin.</p>
     <p>Discussions close 14 days after publication unless pinned. Removing the last pin restores the original deadline. Voting always closes 14 days after each story or comment is posted.</p>
     <p>Use Newest to read replies across branches. Since last visit remembers a position in this browser only.</p>
     <p>The envelope turns orange for unread replies to your comments. Opening a thread leaves offscreen replies unread. The Replies page also includes responses to your stories.</p>
@@ -184,19 +184,27 @@
 
 {{define "recovery"}}
   {{if eq .View "link"}}
-    <p>Open <a href="https://t.me/{{.BotName}}?start={{.Secret}}" target="_blank" rel="noopener noreferrer">@{{.BotName}} in Telegram</a> and press Start within ten minutes. Return to this page to confirm. Don’t forward the link or the code.</p>
+    <p>Open <a href="https://t.me/{{.BotName}}?start={{.Secret}}" target="_blank" rel="noopener noreferrer">@{{.BotName}} in Telegram</a> and press <strong>Start</strong>. Keep this page open.</p>
+    <p>No code? Send this entire command in your private chat with @{{.BotName}}.</p>
+    <div class="key-copy">
+      <textarea id="secret" aria-label="Private Telegram command" rows="2" readonly spellcheck="false" autocomplete="off">/start {{.Secret}}</textarea>
+      <button type="button" class="secondary" hidden data-copy>Copy command</button>
+    </div>
+    <p><small>The link and command work once, for ten minutes. Don’t share them. Never send your access key to the bot.</small></p>
+    <p>Return here with the eight-digit code. Enter your access key only on this page.</p>
     <form class="stack" method="post" action="/telegram/confirm">
       {{template "csrf" .}}{{template "otp" .}}
       <label>Current access key<input name="key" type="password" autocomplete="current-password" required></label>
       <button>Confirm Telegram link</button>
     </form>
   {{else}}
-    <p>From the private Telegram account you linked, send <strong>/recover</strong> to <a href="https://t.me/{{.BotName}}?start=recover" target="_blank" rel="noopener noreferrer">@{{.BotName}}</a>. Your new key will sign out all existing sessions.</p>
+    <p>This works only if you linked Telegram before losing your key. Send <strong>/recover</strong> to <a href="https://t.me/{{.BotName}}?start=recover" target="_blank" rel="noopener noreferrer">@{{.BotName}}</a> from that same private chat.</p>
+    <p>Choose <strong>Copy code</strong> in Telegram and paste it here. If you already requested a code, wait one minute before asking again. Only the latest code works.</p>
     <form class="stack" method="post" action="/recover">
       {{template "csrf" .}}
       <label>Macchina Zero username<input name="name" autocomplete="username" maxlength="16" required></label>
       <label>Recovery code<input name="code" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" minlength="22" maxlength="22" required></label>
-      <small>Paste the 22-character code from Telegram. It expires in five minutes.</small>
+      <small>The 22-character code expires in five minutes. Confirming the new key signs out all other sessions.</small>
       <button>Replace lost key</button>
     </form>
   {{end}}
@@ -211,7 +219,8 @@
       {{if .Target.Story}}
         <label>Title<input name="title" value="{{.Target.Title}}" maxlength="140" required></label>
         {{if .Target.URL}}<small>{{.Target.URL}}</small>{{end}}
-        {{if .PinID}}<small>Changing the title will unpin this story.</small>{{end}}
+        <label>Text{{if .Target.URL}} <small>optional</small>{{end}}<textarea name="text" rows="7" maxlength="5000" {{if not .Target.URL}}required{{end}}>{{.Target.Text}}</textarea></label>
+        {{if .PinID}}<small>Changing the title or text will unpin this story.</small>{{end}}
       {{else}}
         <label>Comment<textarea name="text" rows="8" maxlength="4000" required>{{.Target.Text}}</textarea></label>
       {{end}}

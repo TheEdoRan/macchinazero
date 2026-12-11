@@ -305,18 +305,27 @@ func storyTitle(f url.Values) (string, error) {
 	return title, nil
 }
 
+func storyText(raw, link string) (string, error) {
+	text := strings.TrimSpace(raw)
+	if (link == "" && text == "") || (text != "" && !validText(text, 5000)) {
+		return "", bad("Add a link or up to 5,000 characters of text.")
+	}
+	return text, nil
+}
+
 func (q *request) submit(f url.Values, anonymous bool) error {
 	title, err := storyTitle(f)
 	if err != nil {
 		return err
 	}
 	it := &item{Sub: f.Get("sub"), content: content{
-		Title: title, URL: strings.TrimSpace(f.Get("url")), Text: strings.TrimSpace(f.Get("text"))}}
+		Title: title, URL: strings.TrimSpace(f.Get("url"))}}
 	if it.Sub != "" && !communityName.MatchString(it.Sub) {
 		return bad("Invalid community.")
 	}
-	if (it.URL == "" && it.Text == "") || (it.Text != "" && !validText(it.Text, 5000)) {
-		return bad("Add a link or up to 5,000 characters of text.")
+	it.Text, err = storyText(f.Get("text"), it.URL)
+	if err != nil {
+		return err
 	}
 	var duplicate, pass string
 	if it.URL != "" {

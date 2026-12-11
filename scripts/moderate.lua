@@ -44,7 +44,7 @@ if op == 'report' then
 end
 
 -- Pins belong to a feed, not to the ranking or the report queue.
--- Clear both placements if an endorsed title changes or leaves the site.
+-- Clear both placements if an endorsed story changes or leaves the site.
 local pins = p..'pins'
 local function clearPins()
     local function clear(feed)
@@ -70,7 +70,10 @@ if op == 'edit' or deleting then
     end
     if (field('version') or '0') ~= ARGV[7] then return '!This item changed. Reload before continuing.' end
     if op == 'edit' then
-        if field('replacement') == ARGV[8] then return 'unchanged' end
+        local body = ARGV[10] -- Present only for a changed story body, including a clear.
+        if field('replacement') == ARGV[8] and (not body or body == field('story_text')) then
+            return 'unchanged'
+        end
         -- A real edit invalidates guest pages immediately. Bound this work
         -- per author across all posts, without ever limiting deletion.
         local edits = p..'edits:'..user
@@ -85,13 +88,16 @@ if op == 'edit' or deleting then
         call('EXPIRE',edits,86400)
         if root == id then
             clearPins()
-            unindex()
-            for word in string.gmatch(ARGV[9],'%S+') do
-                local index = p..'word:'..word
-                call('ZADD',index,field('seq'),id)
-                call('ZREMRANGEBYRANK',index,0,-501)
+            if body then call('HSET',item,'story_text',body) end
+            if oldWords ~= ARGV[9] then
+                unindex()
+                for word in string.gmatch(ARGV[9],'%S+') do
+                    local index = p..'word:'..word
+                    call('ZADD',index,field('seq'),id)
+                    call('ZREMRANGEBYRANK',index,0,-501)
+                end
+                call('HSET',item,'terms',ARGV[9])
             end
-            call('HSET',item,'terms',ARGV[9])
         end
         call('HSET',item,'replacement',ARGV[8])
         call('HINCRBY',item,'version',1)
@@ -161,7 +167,7 @@ if op == 'merge' then
 else
     call('HSET',item,'status',deleting and 'deleted' or 'removed')
     if root == id or deleting then
-        call('HDEL',item,'replacement','terms')
+        call('HDEL',item,'replacement','story_text','terms')
         call('ZADD',p..'purge',now,id)
     end
     local link = field('duplicate')

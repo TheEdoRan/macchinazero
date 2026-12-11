@@ -43,7 +43,7 @@ func (p *page) authorForm(path, rawID string) error {
 		}
 		p.View, p.Title = "edit", "Edit comment"
 		if p.Target.Story() {
-			p.Title = "Edit title"
+			p.Title = "Edit story"
 			return p.loadPins(p.Target, false)
 		}
 	} else {
@@ -58,8 +58,9 @@ func (p *page) authorForm(path, rawID string) error {
 	return nil
 }
 
-// An edit replaces exactly one field. The original URL, discussion text,
-// author, votes and publication time never come from the form.
+// Keep the URL, community, author and publication time from the original.
+// Older story forms post only the title. Missing text must preserve the
+// existing body, while an explicit empty value can clear it on a link.
 func (q *request) changeItem(path string, f url.Values) error {
 	id, err := parseID(f.Get("id"))
 	if err != nil {
@@ -72,31 +73,42 @@ func (q *request) changeItem(path string, f url.Values) error {
 	if it.Status != "live" || it.Author != q.viewer() {
 		return missing()
 	}
-	var replacement, words string
+	args := []any{path[1:], q.Now, q.viewer(), id, strings.Join(terms(it.Title), " "), f.Get("version")}
 	if path == "/edit" {
+		unchanged := false
 		if it.Story() {
-			replacement, err = storyTitle(f)
-			words = strings.Join(terms(replacement), " ")
+			title, err := storyTitle(f)
+			if err != nil {
+				return err
+			}
+			args = append(args, title, strings.Join(terms(title), " "))
+			unchanged = title == it.Title
+			if f.Has("text") {
+				text, err := storyText(f.Get("text"), it.URL)
+				if err != nil {
+					return err
+				}
+				if text != it.Text {
+					args = append(args, text)
+					unchanged = false
+				}
+			}
 		} else {
-			replacement, err = commentText(f)
+			text, err := commentText(f)
+			if err != nil {
+				return err
+			}
+			args = append(args, text)
+			unchanged = text == it.Text
 		}
-		if err != nil {
-			return err
-		}
-		// Original bodies can live on another Redis instance. Avoid a
-		// write even on the first edit when the form was left unchanged.
-		current := it.Text
-		if it.Story() {
-			current = it.Title
-		}
-		if replacement == current && f.Get("version") == num(it.Version) && q.Now-it.Time < editWindow {
+		// Avoid a write and guest cache eviction for unmodified forms.
+		if unchanged && f.Get("version") == num(it.Version) && q.Now-it.Time < editWindow {
 			return q.redirect(it.Link())
 		}
 	} else if f.Get("confirm") != "yes" {
 		return bad("Confirm deletion first.")
 	}
-	_, err = q.run(moderate, path[1:], q.Now, q.viewer(), id,
-		strings.Join(terms(it.Title), " "), f.Get("version"), replacement, words)
+	_, err = q.run(moderate, args...)
 	if err != nil {
 		return err
 	}

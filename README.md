@@ -123,7 +123,9 @@ The disposable demo never connects to Telegram. No token means the feature
 stays off. Normal access keys work during Telegram outages.
 
 1. In Account, choose Set up Telegram recovery. Follow the ten-minute link
-   and press Start in a private chat.
+   and press Start in a private chat. If Telegram sends just /start, use
+   Copy command on the setup page and send the full private command in
+   that chat. Only the latest link or command works, once.
 2. Enter the eight-digit code and current access key in the original browser
    session. Each private chat can be linked to one account.
 3. For a lost key, send /recover to that bot, then open /recover on the site.
@@ -136,7 +138,11 @@ Codes expire in five minutes and are consumed atomically with the change.
 Pairing allows five guesses in the original session with the current key.
 Recovery uses a random 22-character code with 132 bits of entropy. Failed
 guesses cannot invalidate it. Only the linked chat can request a replacement,
-at most once a minute. Unknown chats and invalid links receive no reply.
+at most once a minute. An unlinked chat cannot request a code with
+/recover. A bare /start returns instructions without claiming a link.
+Help replies are limited to one per chat and twelve overall per rolling
+minute. These short-lived counters stay in memory and never gate codes.
+Both code messages have a Copy code button and remain protected.
 Each poll batch can deliver four replies concurrently with five-second timeouts.
 The web form cannot trigger a message. The bot never asks for an access key.
 Anyone with control of the linked Telegram account can reset the site key.
@@ -204,16 +210,18 @@ The size limit reduces detail but cannot prevent abusive pixel art.
 
 ## Author controls
 
-Authors can edit the title of a story or the text of a comment for 24 hours
-from publication. Each author can make five changes in ten minutes and 20 in
+For 24 hours after publication, authors can edit the title and text of
+a story, or the text of a comment. A story keeps its URL and community.
+A link may have an empty body. Text-only stories require some text. Each author can make five changes in ten minutes and 20 in
 24 hours across all items. Unchanged text consumes no quota and leaves the
 guest cache intact. Story deletion has the same deadline and requires an empty
 thread, including hidden or deleted comments. Comment deletion has no deadline.
 Replies keep their positions under `[deleted by user]`. Anonymous stories
 have no account owner and therefore no author controls.
 
-The primary keeps only the latest replacement field and a version number
-alongside the metadata. The immutable original stays on its shard. Redis
+The primary stores the latest title or comment in `replacement` and an
+edited story body in `story_text`, with one version for the whole edit.
+An absent body field preserves the original. An empty field clears it. The immutable original stays on its shard. Redis
 checks the author, publication time and version in the same script that
 changes search results and invalidates caches. Deletion drops the replacement
 and queues removal of the original body. The site removes the public byline
@@ -278,8 +286,8 @@ scores, New, Following and search unchanged.
 The Redis `pins` hash maps Top feed names to story IDs. A single script
 reads the pin and rank, moving the story to the first position across
 pages without rewriting the sorted set. The moderation script checks the
-current role, title version and previous pin before committing. Title
-changes, removal, deletion and merging away a story clear its pins.
+current role, story version and previous pin before committing. Editing
+the title or text, removing, deleting or merging away a story clears its pins.
 A discussion stays open while pinned anywhere. Removing the last pin
 restores the original deadline, 14 days after publication. Voting on
 each story or comment still closes 14 days after that item was posted.

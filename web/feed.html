@@ -106,7 +106,7 @@
 
 {{define "author-actions"}}
   {{if .Item.Version}}<span>edited</span>{{end}}
-  {{if .CanEdit}}<a href="/edit?id={{.Item.ID}}">{{if .Item.Story}}Edit title{{else}}Edit{{end}}</a>{{end}}
+  {{if .CanEdit}}<a href="/edit?id={{.Item.ID}}">{{if .Item.Story}}Edit story{{else}}Edit{{end}}</a>{{end}}
   {{if .CanDelete}}<a href="/delete?id={{.Item.ID}}">Delete</a>{{end}}
 {{end}}
 

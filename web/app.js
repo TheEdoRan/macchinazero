@@ -32,7 +32,7 @@ if (copy) {
     try {
       await navigator.clipboard.writeText($('#secret').value);
       copy.textContent = 'Copied';
-    } catch { copy.textContent = 'Select and copy the key'; }
+    } catch { copy.textContent = 'Select and copy manually'; }
   };
 }
 

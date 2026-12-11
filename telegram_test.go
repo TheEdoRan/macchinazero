@@ -27,11 +27,24 @@ func TestTelegramRecovery(t *testing.T) {
 			t.Errorf("unexpected Telegram endpoint %s", r.URL.Path)
 		}
 		var message struct {
-			Text string
-			Chat int64 `json:"chat_id"`
+			Text      string
+			Chat      int64 `json:"chat_id"`
+			Protected bool  `json:"protect_content"`
+			Markup    struct {
+				Buttons [][]struct {
+					Copy struct{ Text string } `json:"copy_text"`
+				} `json:"inline_keyboard"`
+			} `json:"reply_markup"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&message); err != nil || message.Chat != 123456789 {
 			t.Error("unexpected Telegram recipient")
+		}
+		if message.Protected {
+			code, _, _ := strings.Cut(message.Text, "\n")
+			buttons := message.Markup.Buttons
+			if len(buttons) != 1 || len(buttons[0]) != 1 || buttons[0][0].Copy.Text != code {
+				t.Error("missing or incorrect code copy button")
+			}
 		}
 		replies <- message.Text
 		fmt.Fprint(w, `{"ok":true,"result":{}}`)
@@ -74,6 +87,9 @@ func TestTelegramRecovery(t *testing.T) {
 		t.Fatal("private start URL missing")
 	}
 	start := "/start " + match[1]
+	if !strings.Contains(w.Body.String(), start+"</textarea>") || !strings.Contains(w.Body.String(), "Copy command") {
+		t.Fatal("missing manual pairing command")
+	}
 	update.Message.Chat.Type = "group"
 	deliver(start)
 	update.Message.Chat.Type = "private"
@@ -83,7 +99,27 @@ func TestTelegramRecovery(t *testing.T) {
 		t.Fatal("bot or group used a private invitation")
 	}
 	update.Message.From.Bot = false
-	deliver(start)
+	deliver("/start@another_bot")
+	deliver("/recover")
+	if len(replies) != 0 {
+		t.Fatal("unlinked recovery or command for another bot got a reply")
+	}
+	deliver("/start")
+	select {
+	case help := <-replies:
+		if !strings.Contains(help, "/account") || !strings.Contains(help, "/recover") || strings.Contains(help, match[1]) {
+			t.Fatal("missing instructions or leaked invitation")
+		}
+	default:
+		t.Fatal("bare /start was ignored")
+	}
+	deliver("/start")
+	if len(replies) != 0 {
+		t.Fatal("repeated Start bypassed the help limit")
+	}
+	// The initial Start must neither consume the invitation nor prevent
+	// immediate setup using the full command, including pasted whitespace.
+	deliver(" " + start + "\n")
 	pair := getCode()
 	confirm := url.Values{"key": {key}, "code": {pair}}
 	other := *q
@@ -107,7 +143,7 @@ func TestTelegramRecovery(t *testing.T) {
 	reset := func(code string) error {
 		return guest.telegramAction("/recover", url.Values{"name": {"alice"}, "code": {code}})
 	}
-	deliver("/recover")
+	deliver("/recover@mz_test_bot")
 	code := getCode()
 	ttl, err := redis.Int(db.do("TTL", db.prefix+"tg:recover:alice"))
 	must(t, err)
@@ -211,4 +247,19 @@ func TestRotateFailure(t *testing.T) {
 	refused(t, q.post("/rotate/confirm", saved))
 	refused(t, q.login("alice", key))
 	must(t, q.login("alice", replacement))
+}
+
+func TestTelegramHelpBudget(t *testing.T) {
+	a := &app{bot: &telegram{}}
+	for i := int64(1); i <= 12; i++ {
+		if a.telegramHelp(i, num(i), 100) == nil {
+			t.Fatal("missing help")
+		}
+	}
+	if a.telegramHelp(13, "13", 159) != nil || len(a.bot.help) != 12 {
+		t.Fatal("help delivery is unbounded")
+	}
+	if a.telegramHelp(13, "13", 160) == nil || len(a.bot.help) != 1 {
+		t.Fatal("expired help budget did not reset")
+	}
 }

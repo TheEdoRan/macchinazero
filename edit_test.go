@@ -28,10 +28,12 @@ func checkBodyGone(t *testing.T, s *store, it *item) {
 	if _, err := redis.Bytes(c.Do(d.get, key, slot)); err != redis.ErrNil {
 		t.Fatalf("original body still readable for %d: %v", it.ID, err)
 	}
-	present, err := redis.Bool(s.do("HEXISTS", s.prefix+"i:"+num(it.ID), "replacement"))
-	must(t, err)
-	if present {
-		t.Fatal("edited body survived deletion")
+	for _, field := range []string{"replacement", "story_text"} {
+		present, err := redis.Bool(s.do("HEXISTS", s.prefix+"i:"+num(it.ID), field))
+		must(t, err)
+		if present {
+			t.Fatal("edited body survived deletion")
+		}
 	}
 }
 
@@ -50,7 +52,7 @@ func TestAuthorStoryChanges(t *testing.T) {
 	must(t, err)
 	_, err = s.run(votes, "up", now, "moderator", post.ID)
 	must(t, err)
-	form := url.Values{"id": {"1"}, "version": {"0"}, "title": {"New\nline"}, "text": {"Injected"}, "url": {"https://invalid.test"}}
+	form := url.Values{"id": {"1"}, "version": {"0"}, "title": {"New\nline"}, "text": {"Updated introduction"}, "url": {"https://invalid.test"}}
 	refused(t, q.post("/edit", form))
 	form.Set("title", "Città nuova")
 	refused(t, other.post("/edit", form))
@@ -69,9 +71,9 @@ func TestAuthorStoryChanges(t *testing.T) {
 	refused(t, q.post("/delete", form))
 	got, err := s.get(1, "moderator")
 	must(t, err)
-	if got.Title != "Città nuova" || got.URL != post.URL || got.Text != post.Text ||
+	if got.Title != "Città nuova" || got.URL != post.URL || got.Text != "Updated introduction" ||
 		got.Time != now || got.Seq != 1 || got.Version != 1 || got.Vote != "up" || got.Score != 1 {
-		t.Fatal("an edit changed more than the title or reset the clock")
+		t.Fatal("an edit changed the URL, votes or publication details")
 	}
 	r := row{&page{request: q}, got}
 	if r.CanEdit() || r.CanDelete() {
@@ -226,4 +228,56 @@ func TestReportAfterRewrite(t *testing.T) {
 	check(1, false)
 	report("reader")
 	check(2, true)
+}
+
+func TestStoryTextEdits(t *testing.T) {
+	s := testStore(t)
+	now := time.Now().Unix()
+	founder(t, s, "writer")
+	q := authorRequest(t, s, "writer", now)
+	story := &item{content: content{Title: "News", URL: "https://example.test/article", Text: "Original"}}
+	_, err := s.insert(story, "writer", "", "", now)
+	must(t, err)
+	form := url.Values{"id": {"1"}, "version": {"0"}, "title": {"News"}}
+	check := func(title, text string, version int64) {
+		t.Helper()
+		got, err := s.get(1, "")
+		must(t, err)
+		if got.Title != title || got.Text != text || got.Version != version || got.URL != story.URL {
+			t.Fatal("incorrect story fields after edit")
+		}
+	}
+	must(t, q.decide(pinForm("pin", "top", 1, 0)))
+	form.Set("text", "Original")
+	must(t, q.post("/edit", form))
+	check("News", "Original", 0)
+	refused(t, q.decide(pinForm("pin", "top", 1, 0)))
+	form.Set("text", "Revised")
+	must(t, q.post("/edit", form))
+	check("News", "Revised", 1)
+	refused(t, q.post("/edit", form))
+	form.Set("version", "1")
+	must(t, q.decide(url.Values{"decision": {"pin"}, "feed": {"top"}, "id": {"1"}, "previous": {"0"}, "version": {"1"}}))
+	form.Set("text", strings.Repeat("x", 5001))
+	refused(t, q.post("/edit", form))
+	form.Set("text", "  ")
+	must(t, q.post("/edit", form))
+	check("News", "", 2)
+	// A browser with the old title-only form must never resurrect the body.
+	form.Del("text")
+	form.Set("version", "2")
+	form.Set("title", "Update")
+	must(t, q.post("/edit", form))
+	check("Update", "", 3)
+	form.Set("version", "3")
+	form.Set("text", "Added again")
+	must(t, q.post("/edit", form))
+	check("Update", "Added again", 4)
+
+	_, err = s.insert(&item{content: content{Title: "Text only", Text: "Keep me"}}, "writer", "", "", now)
+	must(t, err)
+	// A forged URL cannot make an otherwise empty text post valid.
+	refused(t, q.post("/edit", url.Values{"id": {"2"}, "title": {"Text only"}, "text": {""}, "url": {"https://example.org/"}, "version": {"0"}}))
+	must(t, q.decide(url.Values{"decision": {"remove"}, "id": {"1"}}))
+	checkBodyGone(t, s, story)
 }

@@ -162,6 +162,7 @@ type item struct {
 	Avatar                      string
 	Time, Seq, Version          int64
 	replacement                 string
+	editedText                  *string
 	HasComments                 bool
 	Score, Count                int
 	Vote, Reaction              string
@@ -393,6 +394,9 @@ func (s *store) metadata(ids []int64, viewer string) ([]*item, error) {
 		// visible comment leaves it at zero and the thread intact.
 		it.HasComments = m["count"] != ""
 		it.Version, it.replacement = number(m["version"]), m["replacement"]
+		if text, ok := m["story_text"]; ok {
+			it.editedText = &text // An empty string explicitly clears the original.
+		}
 		if it.Status == "deleted" {
 			// Only Redis needs the former author to clean up reply alerts.
 			it.Author = ""
@@ -468,8 +472,11 @@ func (s *store) loadBodies(d *shard, items []*item) error {
 		if err = json.Unmarshal(data, &it.content); err != nil {
 			return err
 		}
-		// Each item has just one editable field. Keeping the current
-		// replacement on the primary lets the edit and index commit together.
+		// Apply the latest edits from the primary over the immutable body.
+		// Old title-only edits have no story_text field.
+		if it.editedText != nil {
+			it.Text = *it.editedText
+		}
 		if it.replacement != "" {
 			if it.Story() {
 				it.Title = it.replacement
