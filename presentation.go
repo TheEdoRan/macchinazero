@@ -3,7 +3,6 @@ package main
 import (
 	"html/template"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -75,46 +74,6 @@ func icon(name string) template.HTML {
 	return template.HTML(`<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" fill-rule="evenodd"><path d="` + icons[name] + `"/></svg>`)
 }
 
-var webLink = regexp.MustCompile(`https?://[^\s<>"']+`)
-
-// A tiny text format, with no HTML input. Escape each literal and each URL
-// independently. Nothing, including a quote or code block, can inject markup.
-func body(text string) template.HTML {
-	var out strings.Builder
-	// Bound URL validation and markup expansion across the whole body.
-	// All subsequent links remain visible as escaped text.
-	links := 16
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "    ") {
-			out.WriteString("<code>" + template.HTMLEscapeString(line[4:]) + "</code>")
-			continue
-		}
-		quote := strings.HasPrefix(line, ">")
-		if quote {
-			out.WriteString("<q>")
-			line = strings.TrimSpace(line[1:])
-		}
-		last := 0
-		for _, span := range webLink.FindAllStringIndex(line, links) {
-			links--
-			raw := strings.TrimRight(line[span[0]:span[1]], ".,;!)")
-			if _, err := linkKey(raw); err != nil {
-				continue
-			}
-			out.WriteString(template.HTMLEscapeString(line[last:span[0]]))
-			safe := template.HTMLEscapeString(raw)
-			out.WriteString(`<a rel="ugc nofollow noreferrer" href="` + safe + `">` + safe + `</a>`)
-			last = span[0] + len(raw)
-		}
-		out.WriteString(template.HTMLEscapeString(line[last:]))
-		if quote {
-			out.WriteString("</q>")
-		}
-		out.WriteByte('\n')
-	}
-	return template.HTML(strings.TrimSuffix(out.String(), "\n"))
-}
 func (r row) Page() *page { return r.page }
 
 // Buttons and read-only counts use the same names and accessible labels.

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Macchina Zero</title>
 <link rel="icon" href="/static/computer.svg">
-<link rel="stylesheet" href="/static/site.css?v=13">
+<link rel="stylesheet" href="/static/site.css?v=14">
 <script src="/static/app.js?v=10" defer></script>
 {{if eq .View "account"}}
 <link rel="stylesheet" href="/static/avatar.css?v=2">
@@ -53,7 +53,7 @@
 {{if and .ShowWelcome .User}}<div class="fresh">{{template "welcome" .}}</div>{{end}}
 {{if eq .View "feed"}}{{template "feed" .}}
 {{else if eq .View "thread"}}{{template "thread" .}}
-{{else}}<section class="panel">
+{{else}}<section class="panel{{if eq .View "edit-comment"}} editor{{end}}">
   <h1>{{.Title}}</h1>
   {{if eq .View "error"}}<p class="notice">{{.Message}}</p><p><a href="/" data-back>Go back</a></p>
   {{else if eq .View "message"}}<p>{{.Message}}</p><a href="/">Back to Top</a>
@@ -80,6 +80,7 @@
   {{else if eq .View "communities"}}{{template "communities" .}}
   {{else if eq .View "submit"}}{{template "submit" .}}
   {{else if or (eq .View "recover") (eq .View "link")}}{{template "recovery" .}}
+  {{else if eq .View "edit-comment"}}{{template "edit-comment" .}}
   {{else if or (eq .View "edit") (eq .View "delete")}}{{template "author-form" .}}
   {{else if eq .View "moderate"}}{{template "moderate" .}}
   {{else if eq .View "account"}}{{template "account" .}}

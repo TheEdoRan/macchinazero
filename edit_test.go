@@ -281,3 +281,64 @@ func TestStoryTextEdits(t *testing.T) {
 	must(t, q.decide(url.Values{"decision": {"remove"}, "id": {"1"}}))
 	checkBodyGone(t, s, story)
 }
+
+func TestCommentEditPreview(t *testing.T) {
+	s := testStore(t)
+	now := time.Now().Unix()
+	founder(t, s, "writer")
+	founder(t, s, "reader")
+	_, err := s.insert(&item{content: content{Title: "Test story"}}, "reader", "", "", now)
+	must(t, err)
+	_, err = s.insert(&item{Root: 1, Parent: 1, content: content{Text: "Original"}}, "writer", "", "", now)
+	must(t, err)
+	q := authorRequest(t, s, "writer", now)
+	other := authorRequest(t, s, "reader", now)
+	form := url.Values{"id": {"2"}, "version": {"0"}, "text": {"**new** </textarea><script>"}, "action": {"preview"}}
+	refused(t, other.post("/edit", form))
+	for i := 0; i < 6; i++ {
+		q.w = httptest.NewRecorder()
+		must(t, q.post("/edit", form))
+	}
+	draft := q.w.(*httptest.ResponseRecorder).Body.String()
+	if !strings.Contains(draft, "<strong>new</strong> &lt;/textarea&gt;&lt;script&gt;") ||
+		strings.Contains(draft, "</textarea><script>") || !strings.Contains(draft, "Not saved") {
+		t.Fatal("preview was missing or unsafe")
+	}
+	item, err := s.get(2, "reader")
+	must(t, err)
+	if item.Text != "Original" || item.Version != 0 {
+		t.Fatal("preview modified the published comment")
+	}
+	form.Del("action")
+	save := func(where string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		q.w = w
+		must(t, q.post("/edit", form))
+		if w.Code != 303 || w.Header().Get("Location") != where {
+			t.Fatalf("save returned %d %q", w.Code, w.Header().Get("Location"))
+		}
+		q.r = httptest.NewRequest("GET", where, nil)
+		w = httptest.NewRecorder()
+		q.w = w
+		must(t, q.read("/edit"))
+		html := w.Body.String()
+		if !strings.Contains(html, `role="status">Saved`) || !strings.Contains(html, string(body(form.Get("text")))) ||
+			!strings.Contains(html, "Back to thread") || !strings.Contains(html, "format-help") {
+			t.Fatal("saved comment did not reopen with preview and formatting help")
+		}
+		q.r = httptest.NewRequest("POST", "/edit", nil)
+	}
+	save("/edit?id=2&saved=1")
+	form.Set("action", "preview")
+	refused(t, q.post("/edit", form))
+	form.Set("version", "1")
+	form.Del("action")
+	save("/edit?id=2&saved=1")
+	form.Set("text", "*second*")
+	save("/edit?id=2&saved=2")
+	form.Set("action", "preview")
+	form.Set("version", "2")
+	q.Now += editWindow
+	refused(t, q.post("/edit", form))
+}

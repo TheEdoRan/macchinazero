@@ -85,6 +85,9 @@ func (q *request) read(path string) error {
 		if err := p.authorForm(path, args.Get("id")); err != nil {
 			return err
 		}
+		if p.View == "edit-comment" && args.Get("saved") == num(p.Target.Version) {
+			p.Message = "Saved"
+		}
 	case "/about":
 		p.View, p.Title = "about", "About"
 	case "/recover":

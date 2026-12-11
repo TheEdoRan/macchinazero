@@ -225,6 +225,12 @@ thread, including hidden or deleted comments. Comment deletion has no deadline.
 Replies keep their positions under `[deleted by user]`. Anonymous stories
 have no account owner and therefore no author controls.
 
+The comment editor shows the public rendering next to the source, or
+below it on a narrow screen. Preview renders a private draft without
+writing to Redis, consuming the edit allowance or invalidating the feed.
+Save publishes the comment and redirects back to the same editor with
+the new version. Back to thread returns to that comment in context.
+
 The primary stores the latest title or comment in `replacement` and an
 edited story body in `story_text`, with one version for the whole edit.
 An absent body field preserves the original. An empty field clears it. The immutable original stays on its shard. Redis
@@ -353,9 +359,24 @@ cancellations. Keep all writers on this version or newer.
 
 Newest puts deep replies first by publication order and links to their context.
 Since last visit uses a browser-local publication sequence, without a server
-read-history table. Thread pages contain at most 100 comments. The text format
-escapes HTML, supports quotes and indented code, and checks the first 16
-HTTP(S) link candidates in each body. Further URLs stay visible as plain text.
+read-history table. Thread pages contain at most 100 comments.
+
+### Text formatting
+
+Story text, comments and their previews share a small Go renderer. HTML
+is escaped. The first 16 HTTP(S) link candidates per body are checked for
+automatic linking. Further URLs stay visible as plain text.
+
+* Use `**bold**` and `*italic*` on one line. Unmatched stars, multiplication
+  and stars inside words stay literal. Escape punctuation with a backslash
+  before a star, greater-than sign, backtick or another backslash.
+* Start a line with `>` for a quotation. Use single backticks for inline
+  code. Indent a line by four spaces or surround a block with lines of
+  three backticks. A missing closing fence keeps the rest of the text
+  inside the block. Code preserves stars, backslashes and URLs literally.
+* Add `C` or `c` to an opening fence for basic C highlighting. Strings,
+  comments, keywords, directives and numbers get color. Highlighting stops
+  after 128 spans per body. Other languages use plain code blocks.
 
 ### Proof of work
 
