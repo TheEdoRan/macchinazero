@@ -32,6 +32,7 @@ type telegram struct {
 	client   http.Client
 	name     atomic.Value
 	help     map[string]int64 // Private chat digests, owned by the poll loop.
+	operator string           // Optional account allowed to subscribe to backup alerts.
 }
 
 func (a *app) BotName() string {
@@ -203,6 +204,20 @@ func (a *app) telegramReply(update telegramUpdate) (map[string]any, error) {
 	switch {
 	case command == "/start" && arg == "":
 		return a.telegramHelp(msg.Chat.ID, chat, now), nil
+	case command == "/backupalerts" && a.bot.operator != "" && (arg == "" || arg == "off"):
+		// Delivery needs a real chat ID. Only the configured operator can
+		// opt in, from their previously verified private recovery chat.
+		id := num(msg.Chat.ID)
+		text := "Backup alerts enabled. This saves your chat ID for delivery. Send /backupalerts off to stop."
+		if arg == "off" {
+			id = ""
+			text = "Backup alerts disabled."
+		}
+		result, err := a.run(recovery, "alerts", a.bot.operator, chat, id)
+		if err != nil || result != "ok" {
+			return nil, err
+		}
+		return map[string]any{"chat_id": msg.Chat.ID, "text": text}, nil
 	case command == "/start" && invitation.MatchString(arg):
 		op, secret = "pair", digest(arg)
 	case command == "/recover" && arg == "", command == "/start" && arg == "recover":

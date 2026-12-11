@@ -162,6 +162,7 @@ func main() {
 		}
 		if token != "" {
 			a.bot = newTelegram(token)
+			a.bot.operator = os.Getenv("MZ_BACKUP_OPERATOR")
 			go a.pollTelegram(ctx)
 		}
 	}

@@ -37,12 +37,21 @@ if op == 'pair' or op == 'recover' then
 end
 
 local user = account(who)
+-- The operator can separately opt in to outbound alerts. Never accept
+-- a destination supplied in the message or infer one from a username.
+local alerts = p..'backup:chat:'..who
+if op == 'alerts' then
+    if call('HGET',user,'mod') ~= '1' or call('HGET',user,'telegram') ~= proof
+       or call('GET',owner(proof)) ~= who then return 'invalid' end
+    if value == '' then call('DEL',alerts) else call('SET',alerts,value) end
+    return 'ok'
+end
 if op == 'unlink' then
     if call('HGET',user,'key') ~= proof then return '!Incorrect access key.' end
     local chat = call('HGET',user,'telegram')
     if chat then call('DEL',owner(chat)) end
     call('HDEL',user,'telegram')
-    call('DEL',p..'tg:pair:'..who,p..'tg:recover:'..who)
+    call('DEL',p..'tg:pair:'..who,p..'tg:recover:'..who,alerts)
     return 'ok'
 end
 

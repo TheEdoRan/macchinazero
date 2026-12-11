@@ -263,3 +263,51 @@ func TestTelegramHelpBudget(t *testing.T) {
 		t.Fatal("expired help budget did not reset")
 	}
 }
+
+func TestBackupAlertOptIn(t *testing.T) {
+	db := testStore(t)
+	key := founder(t, db, "operator")
+	a, err := newApp(db, "https://example.test")
+	must(t, err)
+	a.bot = &telegram{operator: "operator"}
+	var update telegramUpdate
+	update.Message.Chat.Type = "private"
+	update.Message.Date = time.Now().Unix()
+	command := func(id int64, cmd string, expect bool) {
+		t.Helper()
+		update.Message.From.ID = id
+		update.Message.Chat.ID = id
+		update.Message.Text = cmd
+		reply, err := a.telegramReply(update)
+		must(t, err)
+		if (reply != nil) != expect {
+			t.Fatal("unexpected subscription reply")
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		got, err := redis.String(db.do("GET", db.prefix+"backup:chat:operator"))
+		if err != nil && err != redis.ErrNil || got != want {
+			t.Fatal("unexpected backup destination")
+		}
+	}
+	command(123, "/backupalerts", false)
+	chat := a.sign("telegram-chat", "", "123")
+	_, err = db.do("HSET", db.prefix+"u:operator", "telegram", chat)
+	must(t, err)
+	command(123, "/backupalerts", false)
+	_, err = db.do("SET", db.prefix+"tg:owner:"+chat, "operator")
+	must(t, err)
+	command(456, "/backupalerts", false)
+	command(123, "/backupalerts 456", false)
+	check("")
+	command(123, "/backupalerts", true)
+	command(456, "/backupalerts off", false)
+	check("123")
+	command(123, "/backupalerts off", true)
+	check("")
+	command(123, "/backupalerts", true)
+	_, err = db.run(recovery, "unlink", "operator", digest(key))
+	must(t, err)
+	check("")
+}

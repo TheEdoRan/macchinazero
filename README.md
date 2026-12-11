@@ -150,6 +150,12 @@ Enable two-step verification on Telegram. Redis stores a keyed digest of the
 private numeric chat ID, not a username or phone number. The signing secret
 also lives in Redis, so protect backups as sensitive data.
 
+An optional external backup monitor can send alerts to one operator.
+Set MZ_BACKUP_OPERATOR to the lowercase name of a moderator. Only that
+moderator's linked private chat can opt in with `/backupalerts`. This
+explicitly stores the numeric chat ID for delivery, separately from
+recovery. `/backupalerts off` or unlinking removes the destination.
+
 ## Data layout
 
 The primary holds account hashes, hashed session tokens, metadata, counters,
