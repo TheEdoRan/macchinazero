@@ -4,6 +4,13 @@ A small English-language link and discussion site for Italy’s hacker community
 Go serves HTML and embeds all assets, templates and Redis scripts in one binary.
 Redis is the only database. Redigo is the only non-standard Go runtime dependency.
 
+## Header artwork
+
+Run `python3 scripts/art.py` to redraw the skyline, wordmark and computer
+icon in `web/`. Run `python3 scripts/art.py --check` to compare all three
+SVGs byte for byte without changing them. The generator uses the Python
+standard library. Go embeds the checked-in files directly.
+
 ## Try it locally
 
 Install Redis 6.2 or newer. Use the Go version in `go.mod` (currently 1.27.5).
