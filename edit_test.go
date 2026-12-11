@@ -282,7 +282,7 @@ func TestStoryTextEdits(t *testing.T) {
 	checkBodyGone(t, s, story)
 }
 
-func TestCommentEditPreview(t *testing.T) {
+func TestCommentSaveAndContinue(t *testing.T) {
 	s := testStore(t)
 	now := time.Now().Unix()
 	founder(t, s, "writer")
@@ -300,9 +300,10 @@ func TestCommentEditPreview(t *testing.T) {
 		must(t, q.post("/edit", form))
 	}
 	draft := q.w.(*httptest.ResponseRecorder).Body.String()
-	if !strings.Contains(draft, "<strong>new</strong> &lt;/textarea&gt;&lt;script&gt;") ||
-		strings.Contains(draft, "</textarea><script>") || !strings.Contains(draft, "Not saved") {
-		t.Fatal("preview was missing or unsafe")
+	if !strings.Contains(draft, "**new** &lt;/textarea&gt;&lt;script&gt;") ||
+		strings.Contains(draft, "</textarea><script>") || !strings.Contains(draft, "Unsaved changes") ||
+		!strings.Contains(draft, `<div class="body">Original</div>`) {
+		t.Fatal("legacy preview did not preserve the unsaved draft and the saved comment separately")
 	}
 	item, err := s.get(2, "reader")
 	must(t, err)
@@ -324,8 +325,10 @@ func TestCommentEditPreview(t *testing.T) {
 		must(t, q.read("/edit"))
 		html := w.Body.String()
 		if !strings.Contains(html, `role="status">Saved`) || !strings.Contains(html, string(body(form.Get("text")))) ||
-			!strings.Contains(html, "Back to thread") || !strings.Contains(html, "format-help") {
-			t.Fatal("saved comment did not reopen with preview and formatting help")
+			!strings.Contains(html, "Back to thread") || !strings.Contains(html, "format-help") ||
+			!strings.Contains(html, "<button>Save</button>") || strings.Contains(html, ">Preview<") ||
+			!strings.Contains(html, "Saved comment") {
+			t.Fatal("saved comment did not reopen with one Save button and formatting help")
 		}
 		q.r = httptest.NewRequest("POST", "/edit", nil)
 	}

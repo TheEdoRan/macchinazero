@@ -92,14 +92,21 @@
 
 {{define "actions"}}
 <div class="actions">
+{{if .Item.ReactionCount}}
+  <span class="reaction-counts" role="group" aria-label="Reactions">
+    {{range .Item.Reactions}}{{if .Count}}
+      {{$mine := eq $.Item.Reaction .Name}}
+      <span role="img" {{if $mine}}class="mine"{{end}} data-tip="{{.Label}}{{if $mine}} · yours{{end}}"
+        aria-label="{{.Label}}, {{.Count}}{{if $mine}}, including yours{{end}}">{{template "reaction-icon" .}}{{.Count}}</span>
+    {{end}}{{end}}
+  </span>
+{{end}}
 {{if and .User (ne .User.Name .Item.Author)}}
   <form method="post" action="/vote" data-inline>
     {{template "vote-fields" .}}
-    {{template "reactions" .}}
+    {{if .CanReact}}{{template "reaction-picker" .}}{{end}}
     {{if .Item.Reported}}<span>Reported</span>{{else}}<button name="action" value="report" data-version="{{.Item.Version}}" aria-haspopup="dialog" title="Choose a reason to report this comment">Report</button>{{end}}
   </form>
-{{else}}
-  {{template "reactions" .}}
 {{end}}
 {{template "bookmark" .}}
 </div>
@@ -109,31 +116,19 @@
 <svg class="reaction-icon" aria-hidden="true" viewBox="0 0 16 16"><use href="/static/reactions.svg#{{.Name}}"></use></svg>
 {{end}}
 
-{{define "reactions"}}
-{{$can := .CanReact}}{{$total := .Item.ReactionCount}}{{$selected := .Item.SelectedReaction}}
-{{if or $can $total}}
+{{define "reaction-picker"}}
+{{$selected := .Item.SelectedReaction}}
 <details class="reaction-picker" name="reactions">
-  <summary {{if $selected.Name}}class="selected" data-tip="{{$selected.Label}}"{{else if $can}}data-tip="React for free"{{else}}data-tip="View reactions"{{end}}
-    aria-label="{{if $can}}React{{else}}Reactions{{end}} · {{$total}}{{if $selected.Name}} · You chose {{$selected.Label}}{{end}}">
-    {{if $selected.Name}}{{template "reaction-icon" $selected}}
-    {{else}}{{icon "react"}}{{end}}
-    {{if $can}}<span>React</span>{{end}}{{if $total}}<b>{{$total}}</b>{{end}}
+  <summary data-tip="{{if $selected.Name}}Change or remove{{else}}React for free{{end}}"
+    aria-label="React{{if $selected.Name}} · You chose {{$selected.Label}}{{end}}">
+    {{icon "react"}} React
   </summary>
   <div class="reaction-options" role="group" aria-label="Comment reactions">
     {{range .Item.Reactions}}
-      {{if $can}}
-        <button name="action" value="{{.Name}}" aria-pressed="{{eq $selected.Name .Name}}" title="{{if eq $selected.Name .Name}}Remove {{end}}{{.Label}}">
-          {{template "reaction-option" .}}
-        </button>
-      {{else}}
-        <span>{{template "reaction-option" .}}</span>
-      {{end}}
+      <button name="action" value="{{.Name}}" aria-pressed="{{eq $selected.Name .Name}}" title="{{if eq $selected.Name .Name}}Remove {{end}}{{.Label}}">
+        {{template "reaction-icon" .}}<span>{{.Label}}</span>{{if .Count}}<b>{{.Count}}</b>{{end}}
+      </button>
     {{end}}
   </div>
 </details>
-{{end}}
-{{end}}
-
-{{define "reaction-option"}}
-  {{template "reaction-icon" .}}<span>{{.Label}}</span>{{if .Count}}<b>{{.Count}}</b>{{end}}
 {{end}}

@@ -58,27 +58,6 @@ func (p *page) authorForm(path, rawID string) error {
 	return nil
 }
 
-// A draft lives only in this response. Preserve the version the author
-// started from so previewing can never bypass the stale-edit check.
-func (q *request) previewComment(f url.Values) error {
-	p := &page{request: q, Path: "/edit", Message: "Not saved"}
-	if err := p.authorForm(p.Path, f.Get("id")); err != nil {
-		return err
-	}
-	if p.Target.Story() {
-		return missing()
-	}
-	if f.Get("version") != num(p.Target.Version) {
-		return bad("This comment changed. Reload before continuing.")
-	}
-	text, err := commentText(f)
-	if err != nil {
-		return err
-	}
-	p.Target.Text = text
-	return q.render(200, p)
-}
-
 func (q *request) afterEdit(it *item) error {
 	if it.Story() {
 		return q.redirect(it.Link())
@@ -90,9 +69,6 @@ func (q *request) afterEdit(it *item) error {
 // Older story forms post only the title. Missing text must preserve the
 // existing body, while an explicit empty value can clear it on a link.
 func (q *request) changeItem(path string, f url.Values) error {
-	if path == "/edit" && f.Get("action") == "preview" {
-		return q.previewComment(f)
-	}
 	id, err := parseID(f.Get("id"))
 	if err != nil {
 		return err
@@ -106,6 +82,19 @@ func (q *request) changeItem(path string, f url.Values) error {
 	}
 	args := []any{path[1:], q.Now, q.viewer(), id, strings.Join(terms(it.Title), " "), f.Get("version")}
 	if path == "/edit" {
+		// An older open tab can still submit Preview. Keep its draft in
+		// the textarea without treating that submission as a save.
+		if f.Get("action") == "preview" {
+			if it.Story() || f.Get("version") != num(it.Version) || q.Now-it.Time >= editWindow {
+				return bad("This draft is out of date. Reload the comment before editing.")
+			}
+			text, err := commentText(f)
+			if err != nil {
+				return err
+			}
+			return q.render(200, &page{request: q, Target: it, View: "edit-comment",
+				Title: "Edit comment", Draft: text, Message: "Unsaved changes"})
+		}
 		unchanged := false
 		if it.Story() {
 			title, err := storyTitle(f)

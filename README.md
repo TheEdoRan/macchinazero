@@ -226,10 +226,10 @@ Replies keep their positions under `[deleted by user]`. Anonymous stories
 have no account owner and therefore no author controls.
 
 The comment editor shows the public rendering next to the source, or
-below it on a narrow screen. Preview renders a private draft without
-writing to Redis, consuming the edit allowance or invalidating the feed.
-Save publishes the comment and redirects back to the same editor with
-the new version. Back to thread returns to that comment in context.
+below it on a narrow screen. Save publishes the comment and redirects
+back to the same editor with the new version. Back to thread returns to
+that comment in context. The browser warns before leaving an unsaved edit
+when JavaScript is enabled.
 
 The primary stores the latest title or comment in `replacement` and an
 edited story body in `story_text`, with one version for the whole edit.
@@ -254,6 +254,8 @@ comment box and nested replies lock at a zero balance.
 
 Members can react to other people's comments even at zero streetcred.
 Choose Love, Fun, Insightful or WTF, or repeat the same choice to clear it.
+Everyone can see the icon and count for each reaction a comment received.
+An underline marks your own choice. Open React to change it.
 Redis updates the reader's choice and totals together. Reactions have no
 effect on balances, votes, ranking or moderation.
 

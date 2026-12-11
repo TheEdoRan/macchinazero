@@ -357,3 +357,55 @@ func TestReportConfirmation(t *testing.T) {
 		t.Fatal("decision retained stale reasons")
 	}
 }
+
+func TestVisibleReactionCounts(t *testing.T) {
+	s := testStore(t)
+	now := time.Now().Unix()
+	for _, name := range []string{"writer", "reader", "first", "second", "third"} {
+		founder(t, s, name)
+	}
+	story := &item{content: content{Title: "Reactions"}}
+	_, err := s.insert(story, "writer", "", "", now)
+	must(t, err)
+	comment := &item{Root: story.ID, Parent: story.ID, content: content{Text: "Hello"}}
+	_, err = s.insert(comment, "writer", "", "", now)
+	must(t, err)
+	q := authorRequest(t, s, "reader", now)
+	view := func(user string) string {
+		t.Helper()
+		q.User = nil
+		if user != "" {
+			q.User, err = s.lookup(user)
+			must(t, err)
+		}
+		w := httptest.NewRecorder()
+		q.w = w
+		q.r = httptest.NewRequest("GET", story.Link(), nil)
+		must(t, q.read(story.Link()))
+		return w.Body.String()
+	}
+	if strings.Contains(view("reader"), "reaction-counts") {
+		t.Fatal("empty reactions row")
+	}
+	for user, op := range map[string]string{"first": "love", "second": "love", "third": "insightful"} {
+		_, err = s.run(votes, op, now, user, comment.ID)
+		must(t, err)
+	}
+	for _, user := range []string{"", "writer", "reader", "first"} {
+		html := view(user)
+		visible, _, picker := strings.Cut(html, `<details class="reaction-picker"`)
+		if picker != (user == "reader" || user == "first") {
+			t.Fatalf("wrong picker permissions for %q", user)
+		}
+		if strings.Count(visible, `class="reaction-counts"`) != 1 ||
+			!strings.Contains(visible, `aria-label="Love, 2`) || !strings.Contains(visible, `aria-label="Insightful, 1"`) ||
+			strings.Contains(visible, "reactions.svg#fun") || strings.Contains(visible, "reactions.svg#wtf") ||
+			strings.Contains(visible, `class="mine"`) != (user == "first") {
+			t.Fatalf("incorrect reactions outside the picker for %q", user)
+		}
+	}
+	q.Now += 14 * 86400
+	if html := view("reader"); strings.Contains(html, "reaction-picker") || !strings.Contains(html, `aria-label="Love, 2"`) {
+		t.Fatal("closed voting should keep the counts")
+	}
+}

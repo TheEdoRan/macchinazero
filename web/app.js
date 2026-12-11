@@ -24,6 +24,23 @@ if (keyForm) {
 const back = $('[data-back]');
 if (back && history.length > 1) back.onclick = e => { e.preventDefault(); history.back(); };
 
+// Keep drafts in the textarea. Only warn while leaving would lose text.
+const editor = $('#edit-comment');
+if (editor) {
+  const field = editor.elements.text;
+  const status = $('[role=status]',editor);
+  const warn = e => { e.preventDefault(); e.returnValue = true; };
+  const check = () => {
+    const changed = field.value !== field.defaultValue || editor.hasAttribute('data-draft');
+    status.textContent = changed ? 'Unsaved changes' : '';
+    if (changed) window.addEventListener('beforeunload', warn);
+    else window.removeEventListener('beforeunload', warn);
+  };
+  field.addEventListener('input',check);
+  editor.addEventListener('submit',() => window.removeEventListener('beforeunload',warn));
+  if (editor.hasAttribute('data-draft')) check();
+}
+
 const copy = $('[data-copy]');
 if (copy) {
   copy.hidden = false;

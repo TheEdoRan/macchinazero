@@ -20,6 +20,7 @@ type page struct {
 	Followed       []string
 	*request
 	View, Title, Message     string
+	Draft                    string
 	Path, Next, Prev, Return string
 	Secret, Sub, Mode, Query string
 	Items                    []*item
