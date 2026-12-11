@@ -60,8 +60,14 @@ else
         or get(p..'i:'..parent,'status') ~= 'live' then
         return '!The parent is unavailable.'
     end
-    if now - tonumber(get(p..'i:'..root,'time')) >= 1209600 then return '!This discussion is closed.' end
     sub = get(p..'i:'..root,'sub')
+    -- Pinned feedback threads stay open. Check the current placement at
+    -- publication so an unpin also closes a stale reply form.
+    if now - tonumber(get(p..'i:'..root,'time')) >= 1209600
+        and get(p..'pins','top') ~= root
+        and (sub == '' or get(p..'pins','top:'..sub) ~= root) then
+        return '!This discussion is closed.'
+    end
 end
 
 if anonymous then

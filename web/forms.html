@@ -175,7 +175,9 @@
     <p>Streetcred held for a proposal counts toward your mining and earning limits. Your balance shows what you can spend.</p>
     <p>Choose a reason and select Send report to flag a comment. Cancel sends nothing. Reports cost 1 streetcred each, up to 10 per UTC day. They don’t change the score. Reports from {{.Reports}} different members put a comment on the moderators’ list. A moderator can hide it while keeping replies visible, remove a story and its discussion, or merge duplicate discussions.</p>
     <h2>Reading</h2>
-    <p>Top ranks stories by age and net votes. New shows every published story in order. Discussions close after 14 days. Use Newest to read replies across branches. Since last visit remembers a position in this browser only.</p>
+    <p>Top ranks stories by age and net votes. New shows every published story in order. Moderators can pin one story to the main Top page and one in each community. Changing a pinned title removes the pin.</p>
+    <p>Discussions close 14 days after publication unless pinned. Removing the last pin restores the original deadline. Voting always closes 14 days after each story or comment is posted.</p>
+    <p>Use Newest to read replies across branches. Since last visit remembers a position in this browser only.</p>
     <p>The envelope turns orange for unread replies to your comments. Opening a thread leaves offscreen replies unread. The Replies page also includes responses to your stories.</p>
   </section>
 {{end}}
@@ -209,6 +211,7 @@
       {{if .Target.Story}}
         <label>Title<input name="title" value="{{.Target.Title}}" maxlength="140" required></label>
         {{if .Target.URL}}<small>{{.Target.URL}}</small>{{end}}
+        {{if .PinID}}<small>Changing the title will unpin this story.</small>{{end}}
       {{else}}
         <label>Comment<textarea name="text" rows="8" maxlength="4000" required>{{.Target.Text}}</textarea></label>
       {{end}}
@@ -244,6 +247,27 @@
         <button name="decision" value="merge">Confirm merge</button><a href="/review?id={{.Story.ID}}">Cancel</a>
       </form>
     {{else}}
+      <h2>Pin story</h2>
+      <p>Each Top page has room for one pin. A pinned story stays open for comments, even after 14 days.</p>
+      <div class="pin-options">
+        {{range .Pins}}
+        <form method="post" action="/review">
+          {{template "csrf" $}}
+          <input type="hidden" name="id" value="{{$.Story.ID}}">
+          <input type="hidden" name="version" value="{{$.Story.Version}}">
+          <input type="hidden" name="feed" value="{{.Feed}}">
+          <input type="hidden" name="previous" value="{{if .Current}}{{.Current.ID}}{{else}}0{{end}}">
+          {{if and .Current (eq .Current.ID $.Story.ID)}}
+            <button name="decision" value="unpin" class="secondary">Unpin from {{.Label}}</button>
+          {{else if .Current}}
+            <small>Replaces <a href="{{.Current.Link}}">{{.Current.Title}}</a></small>
+            <button name="decision" value="pin">Replace pin on {{.Label}}</button>
+          {{else}}
+            <button name="decision" value="pin">{{icon "pin"}} Pin to {{.Label}}</button>
+          {{end}}
+        </form>
+        {{end}}
+      </div>
       <h2>Merge into another story</h2>
       <form method="get" action="/review" class="stack">
         <input type="hidden" name="id" value="{{.Story.ID}}">

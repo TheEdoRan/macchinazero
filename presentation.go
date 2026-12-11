@@ -58,6 +58,7 @@ func age(now, t int64) string {
 }
 
 var icons = map[string]string{
+	"pin":    "M4 1h8v2h-1v4h2v2h1v2H9v4H7v-4H2V9h1V7h2V3H4z",
 	"up":     "M7 2h2v2h2v2h2v2h2v2H1V8h2V6h2V4h2zM5 10h6v4H5z",
 	"down":   "M5 2h6v4h4v2h-2v2h-2v2H9v2H7v-2H5v-2H3V8H1V6h4z",
 	"bubble": "M1 2h14v10H8v1H6v1H4v1H3v-3H1zM3 4v6h2v2h1v-1h1v-1h6V4z",
@@ -144,6 +145,10 @@ func (it *item) SelectedReaction() reaction {
 	return reaction{}
 }
 
+func (r row) VotingClosed() bool {
+	return r.Now-r.Item.Time >= 14*86400
+}
+
 func (r row) CanReact() bool {
-	return !r.Item.Story() && r.User != nil && r.User.Name != r.Item.Author && r.Now-r.Item.Time < 14*86400
+	return !r.Item.Story() && r.User != nil && r.User.Name != r.Item.Author && !r.VotingClosed()
 }

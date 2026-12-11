@@ -25,6 +25,8 @@ type page struct {
 	Items                    []*item
 	Fresh                    []*item
 	Story, Target            *item
+	PinID                    int64
+	Pins                     []pinSlot
 	Profile                  *account
 	Subs                     []string
 	Proposals                []proposal
@@ -251,11 +253,16 @@ func (p *page) paginate(ids []int64, limit int, n int64) []int64 {
 
 func (p *page) feed(key string, n int64) error {
 	start := (n - 1) * feedSize
-	order := "ZREVRANGE"
-	if key == "check" {
-		order = "ZRANGE"
+	var ids []int64
+	var err error
+	switch {
+	case key == "top" || strings.HasPrefix(key, "top:"):
+		ids, err = p.topIDs(key, start)
+	case key == "check":
+		ids, err = redis.Int64s(p.do("ZRANGE", p.prefix+key, start, start+feedSize))
+	default:
+		ids, err = redis.Int64s(p.do("ZREVRANGE", p.prefix+key, start, start+feedSize))
 	}
-	ids, err := redis.Int64s(p.do(order, p.prefix+key, start, start+feedSize))
 	if err != nil {
 		return err
 	}
@@ -352,7 +359,10 @@ func (p *page) thread(id, n int64, args url.Values) error {
 		return missing()
 	}
 	p.View, p.Title, p.Story = "thread", root.Title, root
-	p.Closed = p.Now-root.Time >= 14*86400
+	if err := p.loadPins(root, false); err != nil {
+		return err
+	}
+	p.Closed = p.PinID == 0 && p.Now-root.Time >= 14*86400
 	key := p.prefix + "thread:" + num(id)
 	p.Latest, err = redis.Int64(p.do("GET", p.prefix+"published"))
 	if err != nil && err != redis.ErrNil {

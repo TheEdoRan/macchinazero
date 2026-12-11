@@ -34,7 +34,7 @@
 {{else if and (ne .Path "/") (ne .Path "/new") (ne .Path "/comments")}}
   <div class="bar"><h1>{{.Title}}</h1>{{if eq .Path "/review"}}<span>Comments reported by at least {{.Reports}} members. They stay public until hidden.</span>{{end}}</div>
 {{end}}
-{{if .Fresh}}<div class="fresh"><b>Just posted</b>{{range .Fresh}}<a href="{{.Link}}">{{.Title}}</a>{{end}}</div>{{end}}
+{{if not .PinID}}{{template "fresh" .}}{{end}}
 {{if and (eq .Path "/replies") .UnreadReplies}}
   <noscript><form class="bar" method="post" action="/replies/read">
     {{template "csrf" .}}<input type="hidden" name="next" value="{{.Return}}">
@@ -44,6 +44,7 @@
 {{end}}
 {{range .Items}}
   {{if .Story}}{{template "story" (row $ .)}}
+    {{if eq $.PinID .ID}}{{template "fresh" $}}{{end}}
   {{else}}{{template "comment" (row $ .)}}{{end}}
 {{else}}
   <div class="empty">
@@ -60,6 +61,10 @@
 {{template "pager" .}}
 {{end}}
 
+{{define "fresh"}}
+  {{if .Fresh}}<div class="fresh"><b>Just posted</b>{{range .Fresh}}<a href="{{.Link}}">{{.Title}}</a>{{end}}</div>{{end}}
+{{end}}
+
 {{define "mod-badge"}}<span class="mod-badge" title="Site moderator">MOD</span>{{end}}
 
 {{define "author"}}{{if .Anonymous}}<span class="author">{{avatar .Author .Avatar}} {{.Author}}</span>{{else}}<a class="author" href="/u/{{.Author}}">{{avatar .Author .Avatar}} {{.Author}}{{if .Mod}}{{template "mod-badge"}}{{end}}</a>{{end}}{{end}}
@@ -70,7 +75,9 @@
 
 {{define "score"}}
 <div class="score {{.Item.Vote}}">
-  {{if not .User}}
+  {{if and .VotingClosed (not .Item.Undo)}}
+    <span title="Voting is closed">{{if eq .Item.Vote "down"}}{{icon "down"}}{{else}}{{icon "up"}}{{end}}</span>
+  {{else if not .User}}
     <a href="/login?next={{.Return}}" title="Log in to upvote" aria-label="Log in to upvote">{{icon "up"}}</a>
     <a class="down-arrow" href="/login?next={{.Return}}" title="Log in to downvote" aria-label="Log in to downvote">{{icon "down"}}</a>
   {{else if or (eq .User.Name .Item.Author) (and .Item.Vote (not .Item.Undo))}}
@@ -104,10 +111,11 @@
 {{end}}
 
 {{define "story"}}
-<article class="story" id="i{{.Item.ID}}">
+{{$pinned := eq .PinID .Item.ID}}
+<article class="story{{if $pinned}} pinned{{end}}" id="i{{.Item.ID}}">
   {{template "score" .}}
   <div class="story-main">
-    <h2>{{if .Item.URL}}<a class="headline" rel="ugc nofollow noreferrer" href="{{.Item.URL}}">{{.Item.Title}}</a> <span class="domain">{{domain .Item.URL}}</span>{{else}}<a class="headline" href="{{.Item.Link}}">{{.Item.Title}}</a>{{end}}</h2>
+    <h2>{{if $pinned}}<span class="pin-badge" title="Pinned by a moderator">{{icon "pin"}}Pinned</span> {{end}}{{if .Item.URL}}<a class="headline" rel="ugc nofollow noreferrer" href="{{.Item.URL}}">{{.Item.Title}}</a> <span class="domain">{{domain .Item.URL}}</span>{{else}}<a class="headline" href="{{.Item.Link}}">{{.Item.Title}}</a>{{end}}</h2>
     <div class="meta">
       {{template "author" .Item}}<span class="dot">·</span>
       <a href="{{.Item.Link}}" title="{{date .Item.Time}}">{{age .Now .Item.Time}}</a>

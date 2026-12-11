@@ -44,6 +44,7 @@ func (p *page) authorForm(path, rawID string) error {
 		p.View, p.Title = "edit", "Edit comment"
 		if p.Target.Story() {
 			p.Title = "Edit title"
+			return p.loadPins(p.Target, false)
 		}
 	} else {
 		if !r.CanDelete() {

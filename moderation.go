@@ -182,7 +182,7 @@ func (p *page) moderationPreview(args url.Values) error {
 	}
 	p.Title = "Moderate story"
 	if !args.Has("target") {
-		return nil
+		return p.loadPins(p.Story, true)
 	}
 	target, err := p.storyID(args.Get("target"))
 	if err != nil {
@@ -210,7 +210,7 @@ func (q *request) decide(f url.Values) error {
 	op := f.Get("decision")
 	var target int64
 	switch op {
-	case "keep", "remove":
+	case "keep", "remove", "pin", "unpin":
 	case "merge":
 		target, err = parseID(f.Get("target"))
 		if err != nil {
@@ -225,6 +225,9 @@ func (q *request) decide(f url.Values) error {
 	}
 	if it.Status != "live" {
 		return missing()
+	}
+	if op == "pin" || op == "unpin" {
+		return q.changePin(it, f)
 	}
 	// Terms come from the stored title, never from the moderator's browser.
 	_, err = q.run(moderate, op, q.Now, q.viewer(), id, strings.Join(terms(it.Title), " "), target)

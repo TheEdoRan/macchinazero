@@ -43,6 +43,18 @@ if op == 'report' then
     return 'reported'
 end
 
+-- Pins belong to a feed, not to the ranking or the report queue.
+-- Clear both placements if an endorsed title changes or leaves the site.
+local pins = p..'pins'
+local function clearPins()
+    local function clear(feed)
+        if call('HGET',pins,feed) == id then call('HDEL',pins,feed) end
+    end
+    clear('top')
+    local sub = field('sub')
+    if sub and sub ~= '' then clear('top:'..sub) end
+end
+
 -- Only old, never-edited stories need their terms supplied by Go. Once
 -- edited, the current list also protects a concurrent moderator removal.
 local oldWords = field('terms') or ARGV[6]
@@ -72,6 +84,7 @@ if op == 'edit' or deleting then
         call('ZREMRANGEBYRANK',edits,0,-21)
         call('EXPIRE',edits,86400)
         if root == id then
+            clearPins()
             unindex()
             for word in string.gmatch(ARGV[9],'%S+') do
                 local index = p..'word:'..word
@@ -95,6 +108,30 @@ if op == 'edit' or deleting then
     end
 elseif call('HGET',account,'mod') ~= '1' then
     return '!Moderator access required.'
+end
+
+if op == 'pin' or op == 'unpin' then
+    if root ~= id then return '!Only stories can be pinned.' end
+    local feed, previous, version = ARGV[6], ARGV[7], ARGV[8]
+    local sub = field('sub') or ''
+    if feed ~= 'top' and (sub == '' or feed ~= 'top:'..sub) then
+        return '!Choose a feed containing this story.'
+    end
+    -- A stale preview cannot displace another moderator's choice or
+    -- promote a title the moderator never saw.
+    local current = call('HGET',pins,feed) or '0'
+    if previous ~= current or version ~= (field('version') or '0')
+        or (op == 'unpin') ~= (current == id) then
+        return '!The story or pin changed. Reload the moderation page.'
+    end
+    if op == 'pin' then
+        call('HSET',pins,feed,id)
+    else
+        call('HDEL',pins,feed)
+    end
+    call('HSET',item,'pin_by',user,'pin_at',now,'pin_action',op,'pin_feed',feed)
+    call('INCR',p..'revision')
+    return op
 end
 
 if op == 'merge' then
@@ -139,6 +176,7 @@ if not string.match(author,'^ghost%-') then
     end
 end
 if root == id then
+    clearPins()
     call('ZREM',p..'top',id)
     call('ZREM',p..'new',id)
     local sub = field('sub')

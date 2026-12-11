@@ -229,7 +229,7 @@ case and underscores. Existing accounts keep their names.
 
 All submissions publish immediately, including anonymous stories. A named
 story costs 4 streetcred and a comment costs 1. Posting limits, cooldowns,
-duplicate checks and the 14-day discussion window still apply. The always-open
+duplicate checks and the 14-day window for unpinned discussions still apply. The always-open
 comment box and nested replies lock at a zero balance.
 
 Members can react to other people's comments even at zero streetcred.
@@ -267,11 +267,32 @@ IDs, order, nesting and votes. The destination keeps its story and score.
 Source permalinks redirect. Body deletion and merges resume after interruption.
 The Redis revision invalidates guest caches across workers.
 
+### Pinning a story
+
+Choose **Moderate** on a story, then **Pin to Top** for the front page or
+**Pin to #name** for its community. Each feed has one independent slot.
+The form identifies any story being replaced. Use **Unpin** in the same
+place to restore the usual ranking. Pinning is free and leaves votes,
+scores, New, Following and search unchanged.
+
+The Redis `pins` hash maps Top feed names to story IDs. A single script
+reads the pin and rank, moving the story to the first position across
+pages without rewriting the sorted set. The moderation script checks the
+current role, title version and previous pin before committing. Title
+changes, removal, deletion and merging away a story clear its pins.
+A discussion stays open while pinned anywhere. Removing the last pin
+restores the original deadline, 14 days after publication. Voting on
+each story or comment still closes 14 days after that item was posted.
+
+### Optional moderation model
+
 To label reported comments, set MZ_MOD_URL to the full chat-completions
 endpoint, MZ_MOD_MODEL to the model name and optionally MZ_MOD_KEY to a
 bearer token. Use HTTPS or loopback. The endpoint receives reported comment
 text. Check the provider’s retention policy before enabling it. Model labels
 are advisory. Only a moderator can hide content or dismiss a report.
+
+### Anonymous passes
 
 An anonymous pass costs 12 streetcred. Issuance and redemption are separate,
 and redemption does not look up the session. A random alias replaces the
