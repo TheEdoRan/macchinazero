@@ -118,19 +118,22 @@ function markReplies(bar) {
   const link = $('[data-since-link]');
   link.href = location.pathname + '?show=new&since=' + start;
   link.hidden = false;
-  const fresh = [...document.querySelectorAll('.comment')].filter(el => +el.dataset.seq > start);
+  // Only live comments from other readers have a publication marker.
+  const fresh = [...document.querySelectorAll('.comment[data-seq]')].filter(el => +el.dataset.seq > start);
   if (!fresh.length || params.has('show')) return;
   fresh.forEach(el => el.classList.add('new-reply'));
   const jump = $('[data-jump]');
   jump.hidden = false;
-  let index = 0;
   jump.onclick = () => {
-    const next = fresh[index++ % fresh.length];
-    for (let parent = next.parentElement; parent; parent = parent.parentElement) {
-      if (parent.classList.contains('collapsed')) $('.fold',parent).click();
+    const current = $('.comment:target');
+    const next = fresh.find(el => !current ||
+      (current.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) || fresh[0];
+    for (let branch = next; branch; branch = branch.parentElement) {
+      if (branch.classList.contains('collapsed')) $('.fold',branch).click();
     }
     location.hash = next.id;
-    next.scrollIntoView({block:'center'});
+    // The article includes its entire branch. Land at the start of the reply.
+    next.scrollIntoView({block:'start'});
   };
 }
 const bar = $('[data-thread]');

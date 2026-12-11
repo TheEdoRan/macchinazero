@@ -25,7 +25,8 @@
 {{end}}
 
 {{define "comment"}}
-<article class="comment" id="c{{.Item.ID}}" data-seq="{{.Item.Seq}}">
+{{$own := and .User (eq .Item.Status "live") (eq .User.Name .Item.Author)}}
+<article class="comment" id="c{{.Item.ID}}"{{if $own}} data-own{{else if eq .Item.Status "live"}} data-seq="{{.Item.Seq}}"{{end}}>
   {{if eq .Item.Status "deleted"}}
   <div class="tombstone">[deleted by user]</div>
   {{else if ne .Item.Status "live"}}
@@ -43,6 +44,7 @@
     <div class="comment-content">
       <div class="meta">
         {{template "author" .Item}}
+        {{if $own}}<span class="own-label">Your comment</span>{{end}}
         {{if and .Item.Unread (eq .Path "/replies")}}<span class="unread-label">NEW</span>{{end}}
         <a href="{{.Item.Link}}" title="{{date .Item.Time}}">{{age .Now .Item.Time}}</a>
         {{if and .Story (eq .Item.Author .Story.Author)}}<span class="tag">OP</span>{{end}}

@@ -414,4 +414,26 @@ func TestLongThreadNewest(t *testing.T) {
 			t.Fatal("newest filter incorrect")
 		}
 	}
+
+	// Replying to a parent on page one must land on the newly created
+	// comment on page two. Only other readers' replies enter "Next new".
+	founder(t, s, "reader")
+	reader, err := s.lookup("reader")
+	must(t, err)
+	w := httptest.NewRecorder()
+	q := &request{app: a, Now: now, User: reader, w: w, r: httptest.NewRequest("POST", "/comment", nil)}
+	must(t, q.comment(url.Values{"root": {"1"}, "parent": {"2"}, "text": {"My reply"}}))
+	location := w.Header().Get("Location")
+	if w.Code != http.StatusSeeOther || location != "/item/1?focus=112#c112" {
+		t.Fatal("wrong comment redirect", w.Code, location)
+	}
+	path, _, _ := strings.Cut(location, "#")
+	w = httptest.NewRecorder()
+	q.w, q.r = w, httptest.NewRequest("GET", path, nil)
+	must(t, q.read(q.r.URL.Path))
+	html := w.Body.String()
+	if !strings.Contains(html, `id="c112" data-own`) || strings.Count(html, "data-own") != 1 ||
+		strings.Count(html, "data-seq=") != 10 || !strings.Contains(html, "My reply") {
+		t.Fatal("expected one personal comment and ten other replies on the destination page")
+	}
 }

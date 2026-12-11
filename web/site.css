@@ -243,8 +243,15 @@ dialog.panel [value=cancel] {background:var(--tint);box-shadow:none;color:var(--
 .branch .comment {padding-right:0;padding-bottom:0;border-bottom:0}
 .fold {margin-left:auto;min-width:38px;min-height:30px;font:14px var(--mono);color:var(--muted)}
 .collapsed>.branch,.collapsed>.comment-row>.comment-content>:not(.meta) {display:none}
-.comment:target>.comment-row,.new-reply>.comment-row {background:var(--highlight)}
+.new-reply>.comment-row {background:var(--highlight)}
 .new-reply>.comment-row>.comment-content>.meta:after {content:"NEW";font:600 11px var(--mono);color:var(--voted)}
+.comment:target>.comment-row {background:var(--tint);box-shadow:inset 4px 0 var(--active)}
+.own-label {display:none}
+.comment:target>.comment-row .own-label {display:inline;color:var(--active);font:600 11px var(--mono);text-transform:uppercase}
+/* Leave room for the native fragment jump even at the end of the thread.
+   Extend the scroll range without pushing later comments or the footer down. */
+.comment[data-own]:target {position:relative;scroll-margin-top:40vh}
+.comment[data-own]:target::after {content:"";position:absolute;top:0;left:0;width:1px;height:60vh;pointer-events:none}
 .link {color:var(--active)}
 @media(max-width:850px) {
   .shell {margin:0 auto;width:100%;box-shadow:none}
