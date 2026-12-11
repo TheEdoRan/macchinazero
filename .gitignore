@@ -1,5 +1,19 @@
 /macchinazero
 *.test
-.env
 .DS_Store
 /dist/
+
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+telegram-token
+*.key
+*.pem
+
+# Redis data and runtime files
+*.rdb
+*.aof
+appendonlydir/
+*.log
+*.sock
